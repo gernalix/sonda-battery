@@ -60,4 +60,23 @@ class DischargeTest {
         val all = (0L..7L).map { sample(it) }
         assertNull(batteryComparison(all, TimeRange(EPOCH, EPOCH + 3 * HOUR)))
     }
+
+    @Test fun inconsistentFlatGaugeDoesNotReportZeroDrain() {
+        val d = discharge(listOf(sample(), sample(1, 0), sample(2, 0)), range)
+        assertNull(d.totalMah)
+        assertNull(d.mahPerHour)
+        assertEquals(2.0, d.pointsPerHour!!, .001)
+    }
+
+    @Test fun sustainedIncreaseHasAnObservedStartAndNeverUsesOlderThanThirtyDays() {
+        val normal = (0L..8L).map { sample(it) }
+        val high = normal + sample(9).copy(chargeUah = 2_900_000) + sample(10).copy(chargeUah = 2_600_000)
+        val change = batteryComparison(high, range)!!
+        assertEquals(EPOCH + 8 * HOUR, change.elevatedSince)
+        assertEquals(2, change.elevatedIntervals)
+        assertEquals(EPOCH + 10 * HOUR, change.intervalEnd)
+        val at = 31 * 24L
+        val later = listOf(sample(at, 1000), sample(at + 1, 1000))
+        assertNull(batteryComparison(normal + later, TimeRange(EPOCH, EPOCH + 32 * DAY)))
+    }
 }

@@ -53,7 +53,8 @@ class Diagnostics(private val context: Context) {
         }
         try {
             withContext(Dispatchers.Main.immediate) { Shizuku.bindUserService(args, connection) }
-            val service = withTimeoutOrNull(12_000) { ready.await() }
+            // A cold user service can take longer on a busy or power-limited device.
+            val service = withTimeoutOrNull(35_000) { ready.await() }
                 ?: error("Shizuku non risponde. Controlla che il servizio sia attivo.")
             withContext(Dispatchers.IO) {
                 val fd = if (trace) service.trace() else service.battery()

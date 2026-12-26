@@ -108,7 +108,8 @@ fun Sources(s: Dashboard) {
             onClick = { commands = !commands }, trailing = { Glyph(G.Down, 19, c.muted) })
         if (commands) {
             Txt("Collega il telefono a un computer autorizzato con ADB. Esegui i due comandi, poi importa il file da Download.", 14, color = c.muted)
-            val command = "adb exec-out dumpsys batterystats -c --charged > sonda.txt\nadb push sonda.txt /sdcard/Download/sonda.txt"
+            val command = "adb exec-out 'echo \"# sonda_epoch_ms=$(date +%s%3N)\"; dumpsys -t 25 batterystats -c --charged' > sonda.txt\n" +
+                "adb push sonda.txt /sdcard/Download/sonda.txt"
             SelectionContainer {
                 Text(command, color = c.ink, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
             }

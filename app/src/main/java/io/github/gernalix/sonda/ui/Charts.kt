@@ -60,7 +60,10 @@ fun ChargeRing(level: Int?, diameter: Int = 102) {
 }
 
 @Composable
-fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetric: Int = 0) {
+fun Timeline(
+    series: Discharge, range: TimeRange, expanded: Boolean, initialMetric: Int = 0,
+    activity: @Composable (Sample) -> Unit = {},
+) {
     var metricIndex by rememberSaveable { mutableIntStateOf(initialMetric) }
     val metric = Metric.entries[metricIndex]
     if (expanded) Options(Metric.entries.map { it.label }, metricIndex) { metricIndex = it }
@@ -69,7 +72,10 @@ fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetr
         Txt("Nessuna lettura nell’intervallo. Seleziona un altro periodo o registra un campione.", 14, color = c.muted)
         return
     }
-    var cursor by remember(data, metricIndex) { mutableIntStateOf(data.lastIndex) }
+    var cursorState by rememberSaveable(data.first().time, data.last().time, data.size) {
+        mutableIntStateOf(data.lastIndex)
+    }
+    val cursor = cursorState.coerceIn(data.indices)
     val selected = data[cursor]
     val values = remember(data, metric) { data.map { metric.read(it) } }
     val points = remember(values) { values.filterNotNull() }
@@ -98,7 +104,7 @@ fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetr
     val value = fmt(values[cursor], metric.digits, metric.unit)
     val label = time(selected.time, if (expanded) "d MMM · HH:mm:ss" else "HH:mm")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (expanded) IconButton(onClick = { cursor-- }, enabled = cursor > 0) {
+        if (expanded) IconButton(onClick = { cursorState = cursor - 1 }, enabled = cursor > 0) {
             Glyph(G.Back, 18, if (cursor > 0) c.brand else c.line, "Lettura precedente")
         }
         Column(Modifier.weight(1f)) {
@@ -107,7 +113,7 @@ fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetr
         }
         if (expanded) {
             Txt("${cursor + 1} / ${data.size}", 12, color = c.muted)
-            IconButton(onClick = { cursor++ }, enabled = cursor < data.lastIndex) {
+            IconButton(onClick = { cursorState = cursor + 1 }, enabled = cursor < data.lastIndex) {
                 Glyph(G.Arrow, 18, if (cursor < data.lastIndex) c.brand else c.line, "Lettura successiva")
             }
         } else Txt(label, 14, color = c.muted)
@@ -117,7 +123,7 @@ fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetr
         if (width <= 0) return
         val timestamp = range.start + (range.length * (x / width).coerceIn(0f, 1f).toDouble()).roundToLong()
         val found = data.binarySearchBy(timestamp) { it.time }
-        cursor = if (found >= 0) found else {
+        cursorState = if (found >= 0) found else {
             val next = (-found - 1).coerceIn(data.indices)
             val prev = (next - 1).coerceAtLeast(0)
             if (abs(data[prev].time - timestamp) < abs(data[next].time - timestamp)) prev else next
@@ -164,7 +170,10 @@ fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetr
                 }
                 for (i in data.indices) {
                     val n = values[i]
-                    if (n == null || i > 0 && series.segments[i - 1].gap in setOf(Gap.LONG, Gap.REBOOT, Gap.CLOCK)) {
+                    if (n == null || i > 0 && when (series.segments[i - 1].gap) {
+                            Gap.LONG, Gap.REBOOT, Gap.CLOCK -> true
+                            else -> false
+                        }) {
                         finish(i - 1)
                     }
                     if (n == null) continue
@@ -216,6 +225,10 @@ fun Timeline(series: Discharge, range: TimeRange, expanded: Boolean, initialMetr
             Place.UNSET -> "Senza etichetta"
         } + if (selected.night) " · notte" else " · giorno")
         if (selected.os.isNotBlank()) PairLine("Android", selected.os)
+        series.segments.getOrNull(cursor - 1)?.let { segment ->
+            if (segment.sleepMs != null) PairLine("Deep sleep dal campione precedente", duration(segment.sleepMs))
+        }
+        activity(selected)
     }
 }
 

@@ -44,7 +44,7 @@ fun analyze(
     bridge: BridgeState, demo: Boolean,
 ): Dashboard {
     val history = intervals(data.snapshots)
-    val available = data.snapshots.groupBy { it.origin }
+    val available = data.snapshots.filter { it.time in range }.groupBy { it.origin }
     return Dashboard(
         live, window, range, prefs, data,
         discharge(data.samples, range), batteryComparison(data.samples, range),
@@ -85,15 +85,7 @@ class SondaModel(application: Application) : AndroidViewModel(application) {
     private suspend fun calculate(): Dashboard {
         val preview = demoAt
         if (preview != null) return demoDashboard(preview, window)
-        val live = repo.instant()
-        val range = window.range(live.time)
-        val data = repo.load(range)
-        val access = repo.reader.usageAllowed()
-        val foreground = if (access) repo.reader.foreground(range) else emptyList()
-        val packages = (data.snapshots.takeLast(4).flatMap { item -> item.consumers.flatMap { it.packages } } +
-            foreground.map { it.packageName }).toSet()
-        return analyze(live, window, range, repo.preferences(), data, foreground, repo.reader.labels(packages),
-            access, repo.diagnostics.status(), false)
+        return repo.dashboard(window)
     }
 
     private fun update(operation: String? = null, block: suspend () -> String? = { null }) {

@@ -3,6 +3,7 @@ package io.github.gernalix.sonda.data
 import android.content.Context
 import android.net.Uri
 import io.github.gernalix.sonda.core.*
+import io.github.gernalix.sonda.Dashboard
 import io.github.gernalix.sonda.Window
 import io.github.gernalix.sonda.analyze
 import kotlinx.coroutines.CancellationException
@@ -20,7 +21,7 @@ data class Preferences(
 )
 
 class Repository(private val context: Context) {
-    val reader = AndroidReader(context)
+    private val reader = AndroidReader(context)
     val diagnostics = Diagnostics(context)
     private val archive = Archive(context)
     private val mutex = Mutex()
@@ -37,7 +38,7 @@ class Repository(private val context: Context) {
 
     fun instant() = reader.read(preferences().place)
 
-    suspend fun load(range: TimeRange) = mutex.withLock { archive.load(range) }
+    suspend fun dashboard(window: Window) = mutex.withLock { calculate(window) }
 
     suspend fun configure(value: Preferences) = mutex.withLock {
         val active = archive.active() != null
@@ -52,8 +53,10 @@ class Repository(private val context: Context) {
     suspend fun record() = mutex.withLock { archive.save(instant()) }
 
     suspend fun capture() = mutex.withLock {
+        val counters = diagnostics.battery()
         val sample = instant()
-        val snapshot = reader.enrich(diagnostics.battery(), sample)
+        check(sample.time >= counters.cycleStart) { "Verifica l’ora del dispositivo prima di acquisire." }
+        val snapshot = reader.enrich(counters, sample)
         archive.atomic { save(sample); save(snapshot) }
         prefs.edit().putBoolean("uidError", false).apply()
         snapshot
@@ -81,7 +84,7 @@ class Repository(private val context: Context) {
         }
     }
 
-    suspend fun export(uri: Uri, window: Window) = mutex.withLock {
+    private fun calculate(window: Window): Dashboard {
         val now = instant()
         val range = window.range(now.time)
         val data = archive.load(range)
@@ -89,8 +92,11 @@ class Repository(private val context: Context) {
         val foreground = if (access) reader.foreground(range) else emptyList()
         val names = data.snapshots.takeLast(4).flatMap { item -> item.consumers.flatMap { it.packages } }
         val labels = reader.labels((names + foreground.map { it.packageName }).toSet())
-        val report = analyze(now, window, range, preferences(), data, foreground, labels, access, diagnostics.status(), false)
-        SQLiteExport.write(context, archive, report) {
+        return analyze(now, window, range, preferences(), data, foreground, labels, access, diagnostics.status(), false)
+    }
+
+    suspend fun export(uri: Uri, window: Window) = mutex.withLock {
+        SQLiteExport.write(context, archive, calculate(window)) {
             context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
         }
     }
@@ -192,7 +198,13 @@ class Repository(private val context: Context) {
             point.time - maxOf(prefs.getLong("uidAttemptEpochMs", 0L), archive.lastLocalSnapshot() ?: 0L) >= 3 * HOUR) {
             prefs.edit().putLong("uidAttemptEpochMs", point.time).apply()
             val failed = try {
-                archive.save(reader.enrich(diagnostics.battery(), point))
+                val counters = diagnostics.battery()
+                val sample = instant()
+                check(sample.time >= counters.cycleStart)
+                archive.atomic {
+                    save(sample)
+                    save(reader.enrich(counters, sample))
+                }
                 false
             } catch (e: CancellationException) {
                 throw e

@@ -91,4 +91,48 @@ class AttributionTest {
         assertEquals(HOUR, result.estimatedMs[first.consumers.first().identity])
         assertEquals(12.0, result.rows.first().mah!!, .001)
     }
+
+    @Test fun observedIncreaseStopsAtPreviousNormalOrVersionBoundary() {
+        val baseline = (0..6).map { stats(it, it * 5.0) }
+        val newer = listOf(stats(7, 37.0, "2"), stats(8, 58.0, "2"), stats(9, 80.0, "2"))
+        val change = regressions(intervals(baseline + newer), EPOCH).values.single()
+        assertEquals(ChangeKind.APP_UPDATE, change.kind)
+        assertEquals(2, change.elevatedIntervals)
+        assertEquals(EPOCH + 7 * HOUR, change.elevatedSince)
+        val returned = regressions(intervals(baseline + newer + stats(10, 85.0, "2")), EPOCH).values.single()
+        assertFalse(returned.unusual)
+        assertNull(returned.elevatedSince)
+    }
+
+    @Test fun chartOnlyLinksReadingsToCompleteIntervalsInsideWindow() {
+        val start = EPOCH + HOUR
+        val all = TimeRange(start, start + 2 * HOUR)
+        val reports = listOf(stats(2, 15.0), stats(3, 25.0), stats(1, 10.0))
+        val hit = atReading(reports, all, start + HOUR / 2)
+        assertEquals(5.0, hit.single().consumers.single().mah!!, .001)
+        assertEquals(hit, atReading(reports, all, start))
+        assertEquals(hit, atReading(reports, all, start + HOUR))
+        assertTrue(atReading(reports, all.copy(start = start + 1), start + HOUR / 2).isEmpty())
+        assertTrue(atReading(reports, all, start + 3 * HOUR).isEmpty())
+        assertTrue(atReading(reports.mapIndexed { i, s -> if (i == 0) s.copy(origin = Origin.ADB) else s },
+            all.copy(end = start + HOUR), start + HOUR / 2).isEmpty())
+    }
+
+    @Test fun deviceTimestampTakesPrecedenceOverReconstructedClockAndDetectsClockJumps() {
+        val now = EPOCH + 4_123_456
+        val p = BatteryCheckin.read("# sonda_epoch_ms=$now\n$report".reader())
+        assertEquals(now, p.time)
+        assertEquals(now, p.observedEpochMs)
+        assertEquals(3700000L, p.elapsedMs)
+        val later = p.copy(observedEpochMs = now + HOUR, elapsedMs = p.elapsedMs + HOUR,
+            batteryMs = p.batteryMs + HOUR)
+        assertEquals(HOUR, between(p, later)!!.range.length)
+        assertNull(between(p.copy(observedEpochMs = null), later))
+        assertNull(between(p, later.copy(observedEpochMs = now + HOUR + 2 * MINUTE)))
+        for (invalid in listOf("0", (now / 1000).toString(), "not-a-number", (EPOCH - 1).toString())) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BatteryCheckin.read("# sonda_epoch_ms=$invalid\n$report".reader())
+            }
+        }
+    }
 }

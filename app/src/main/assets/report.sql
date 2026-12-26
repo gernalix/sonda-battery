@@ -54,6 +54,9 @@ CREATE TABLE selected_comparisons (
     uid INTEGER,
     kind TEXT NOT NULL,
     interval_start_epoch_ms INTEGER NOT NULL,
+    interval_end_epoch_ms INTEGER,
+    elevated_since_epoch_ms INTEGER,
+    elevated_intervals INTEGER NOT NULL,
     observed_mah_per_hour REAL NOT NULL,
     median_mah_per_hour REAL NOT NULL,
     mad_mah_per_hour REAL NOT NULL,
@@ -73,6 +76,7 @@ CREATE TABLE selected_app_usage (
 CREATE TABLE run_results (
     start_epoch_ms INTEGER PRIMARY KEY REFERENCES runs,
     duration_ms INTEGER,
+    screen_sample_fraction REAL,
     mah_per_hour REAL,
     points_per_hour REAL,
     exclusion TEXT,

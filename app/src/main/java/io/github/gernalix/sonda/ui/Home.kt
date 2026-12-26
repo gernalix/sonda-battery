@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gernalix.sonda.Dashboard
+import io.github.gernalix.sonda.Window
 import io.github.gernalix.sonda.core.*
 
 @Composable
@@ -51,9 +52,19 @@ fun Home(s: Dashboard) {
                 }
             }
         }
+        d.samples.size < 2 && s.window.fixed != null -> {
+            Panel {
+                ActionLine(G.Calendar, if (d.samples.isEmpty()) "Periodo senza letture" else "Una lettura nel periodo",
+                    span(s.range), onClick = { nav.showAnalysis(1) })
+                Primary("Torna alle ultime 24 ore", G.Clock, subtle = true) {
+                    nav.model.select(Window())
+                }
+            }
+        }
         d.samples.size < 2 -> {
             Panel {
-                ActionLine(G.Clock, "Prima lettura registrata", "Il grafico si formerà con le prossime letture.")
+                ActionLine(G.Clock, if (s.data.sampleCount == 1L) "Prima lettura registrata" else "In attesa di nuove letture",
+                    "Il grafico si formerà con le prossime letture.")
                 Line()
                 PairLine("Ultimo campione", s.data.samples.lastOrNull()?.let { time(it.time, "d MMM · HH:mm:ss") } ?: "—")
                 PairLine("Intervallo indicativo", "${if (active != null) 15 else s.prefs.minutes} min")
@@ -63,7 +74,7 @@ fun Home(s: Dashboard) {
     }
     if (d.samples.size >= 2) {
         Panel(gap = 9) {
-            Subheading("Andamento", "Analizza") { nav.go(Page.USAGE) }
+            Subheading("Andamento", "Analizza") { nav.showAnalysis(1) }
             Txt(span(s.range), 13, color = c.muted)
             Timeline(d, s.range, expanded = false)
             Spacer(Modifier.height(2.dp))
@@ -95,7 +106,7 @@ fun Home(s: Dashboard) {
     }
     if (rank != null && rank.rows.isNotEmpty()) {
         Panel(gap = 12) {
-            Subheading("Consumi stimati", "Tutti") { nav.go(Page.USAGE) }
+            Subheading("Consumi stimati", "Tutti") { nav.showAnalysis(0) }
             Txt(if (rank.cumulative) "Ultimo ciclo Android · ${duration(rank.duration)} a batteria"
                 else "${rank.frames} intervalli · ${duration(rank.duration)} a batteria", 13, color = c.muted)
             rank.rows.take(3).forEachIndexed { index, user -> ConsumerRow(s, rank, user, index) }
@@ -113,7 +124,8 @@ fun Home(s: Dashboard) {
         PairLine("Schermo", if (current.screen) "Acceso" else "Spento")
         PairLine("Risparmio energetico", current.saver.yes())
         PairLine("Carica residua", fmt(current.chargeUah?.div(1000.0), 0, " mAh"))
-        if (!s.demo) Primary("Salva una lettura", G.Plus, subtle = true, onClick = nav.model::record)
+        if (!s.demo && (d.samples.size >= 2 || s.window.fixed != null || (!s.prefs.recording && active == null)))
+            Primary("Salva una lettura", G.Plus, subtle = true, onClick = nav.model::record)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         LinkButton("Come leggere i dati", { nav.go(Page.GUIDE) })

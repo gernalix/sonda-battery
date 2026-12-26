@@ -41,6 +41,7 @@ enum class Page(val label: String, val icon: G) {
 class Controls(
     val model: SondaModel,
     val go: (Page) -> Unit,
+    val showAnalysis: (Int) -> Unit,
     val detail: (Consumer, Ranking) -> Unit,
     val inspectTrace: (Long) -> Unit,
     val preview: (Boolean) -> Unit,
@@ -67,7 +68,9 @@ fun SondaScreen(model: SondaModel) {
     }
     val pages = remember { Page.entries.take(4) }
     var tab by rememberSaveable { mutableStateOf(Page.HOME) }
-    var secondary by rememberSaveable { mutableStateOf<Page?>(null) }
+    var stack by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val secondary = stack.lastOrNull()?.let { Page.valueOf(it) }
+    var analysisSection by rememberSaveable { mutableIntStateOf(-1) }
     var focused by rememberSaveable { mutableStateOf(-1) }
     var focusedPackages by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var focusedTrace by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -79,11 +82,11 @@ fun SondaScreen(model: SondaModel) {
         if (target == Page.TRACES) focusedTrace = null
         if (target in pages) {
             tab = target
-            secondary = null
-        } else secondary = target
+            stack = arrayListOf()
+        } else if (target != secondary) stack = ArrayList(stack + target.name)
     }
     fun back() {
-        if (secondary != null) secondary = null else tab = Page.HOME
+        if (stack.isNotEmpty()) stack = ArrayList(stack.dropLast(1)) else tab = Page.HOME
     }
     BackHandler(enabled = page != Page.HOME) { back() }
     var traceFile by rememberSaveable { mutableStateOf(false) }
@@ -95,6 +98,11 @@ fun SondaScreen(model: SondaModel) {
     }
     val control = Controls(
         model, ::go,
+        showAnalysis = { target ->
+            analysisSection = target
+            holder.removeState(Page.USAGE.name)
+            go(Page.USAGE)
+        },
         detail = { user, summary ->
             focused = user.uid
             focusedPackages = ArrayList(user.packages)
@@ -105,6 +113,7 @@ fun SondaScreen(model: SondaModel) {
         inspectTrace = { timestamp -> go(Page.TRACES); focusedTrace = timestamp },
         preview = { demo ->
             pages.forEach { holder.removeState(it.name) }
+            analysisSection = if (demo && tab == Page.USAGE) 0 else -1
             go(if (demo && tab in listOf(Page.USAGE, Page.LAB)) tab else Page.HOME)
             model.demo(demo)
         },
@@ -185,7 +194,11 @@ fun SondaScreen(model: SondaModel) {
                         Primary("Riprova", onClick = model::reload)
                     } else CircularProgressIndicator(Modifier.align(Alignment.Center))
                 } else {
-                    val key = if (page == Page.DETAIL) "UID-$focused-${selectedOrigin}-$cumulative" else page.name
+                    val key = when (page) {
+                        Page.DETAIL -> "UID-$focused-${focusedPackages.hashCode()}-${selectedOrigin}-$cumulative"
+                        Page.TRACES -> "trace-$focusedTrace"
+                        else -> page.name
+                    }
                     holder.SaveableStateProvider(key) {
                         Column(
                             Modifier.widthIn(max = 680.dp).fillMaxWidth().verticalScroll(rememberScrollState())
@@ -194,7 +207,7 @@ fun SondaScreen(model: SondaModel) {
                         ) {
                             when (page) {
                                 Page.HOME -> Home(state)
-                                Page.USAGE -> Analysis(state)
+                                Page.USAGE -> Analysis(state, analysisSection) { analysisSection = it }
                                 Page.LAB -> Laboratory(state)
                                 Page.SOURCES -> Sources(state)
                                 Page.GUIDE -> Guide()

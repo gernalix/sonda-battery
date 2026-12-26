@@ -50,8 +50,10 @@ data class Discharge(
     val sleepPercent = if (coveredMs > 0) sleepMs * 100.0 / coveredMs else null
     val chargeMs = valid.filter { it.mah != null }.sumOf { it.duration }
     val levelMs = valid.filter { it.points != null }.sumOf { it.duration }
-    val totalMah = valid.mapNotNull { it.mah }.takeIf { it.isNotEmpty() }?.sum()
     val totalPoints = valid.mapNotNull { it.points }.takeIf { it.isNotEmpty() }?.sum()
+    // A flat charge counter while the level actually falls is not evidence of zero drain.
+    val totalMah = valid.mapNotNull { it.mah }.takeIf { it.isNotEmpty() }?.sum()
+        ?.takeUnless { it == 0.0 && valid.any { s -> s.mah != null && (s.points ?: 0) > 0 } }
     val mahPerHour = if (chargeMs >= 5 * MINUTE) totalMah?.times(HOUR)?.div(chargeMs) else null
     val pointsPerHour = if (levelMs >= 5 * MINUTE) totalPoints?.times(HOUR.toDouble())?.div(levelMs) else null
     val unpluggedIntervals get() = valid.size
@@ -81,12 +83,30 @@ data class Comparison(
     val before: String? = null,
     val after: String? = null,
     val matchedContext: Boolean = false,
+    val intervalEnd: Long? = null,
+    val elevatedSince: Long? = null,
+    val elevatedIntervals: Int = 0,
 ) {
     val difference get() = observed - reference
     val percent get() = if (reference > 0.01) 100 * difference / reference else null
 
     // A conservative floor avoids flagging a dramatic percentage on near-zero data.
-    val unusual get() = count >= 5 && difference > maxOf(1.0, reference * 0.35, 3 * 1.4826 * mad)
+    private fun high(rate: Double) = count >= 5 &&
+        rate - reference > maxOf(1.0, reference * 0.35, 3 * 1.4826 * mad)
+    val unusual get() = high(observed)
+
+    /** Walk backwards over comparable observations, never inferring what happened in gaps. */
+    internal fun withHistory(end: Long, prior: Sequence<Pair<Long, Double>>): Comparison {
+        if (!unusual) return copy(intervalEnd = end)
+        var first = since
+        var n = 1
+        for ((start, rate) in prior) {
+            if (!high(rate)) break
+            first = start
+            n++
+        }
+        return copy(intervalEnd = end, elevatedSince = first, elevatedIntervals = n)
+    }
 }
 
 internal fun compare(
@@ -108,17 +128,21 @@ fun batteryComparison(samples: List<Sample>, range: TimeRange): Comparison? {
         .filter { it.steady && it.duration >= 15 * MINUTE && it.rate != null }
     val current = recent.lastOrNull { it.first.time >= range.start } ?: return null
     val earlier = recent.filter {
-        it.last.time <= current.first.time && it.last.context == current.last.context &&
+        it.last.time <= current.first.time && it.first.time >= current.first.time - 30 * DAY &&
+            it.last.context == current.last.context &&
             it.duration in (current.duration / 2)..(current.duration * 2)
     }
     val sameOs = earlier.filter { it.last.os == current.last.os }
-    if (sameOs.size >= 5) return compare(current.rate!!, sameOs.mapNotNull { it.rate }, current.first.time)
-    val old = earlier.lastOrNull { it.last.os.isNotBlank() && it.last.os != current.last.os } ?: return null
-    if (current.last.os.isBlank()) return null
-    return compare(
+    val routine = compare(current.rate!!, sameOs.mapNotNull { it.rate }, current.first.time)
+    val old = earlier.lastOrNull { it.last.os.isNotBlank() && it.last.os != current.last.os }
+    val updated = if (old == null || current.last.os.isBlank()) null else compare(
         current.rate!!, earlier.filter { it.last.os == old.last.os }.mapNotNull { it.rate },
         current.first.time, ChangeKind.OS_UPDATE, old.last.os, current.last.os,
     )
+    val best = updated?.takeIf { it.unusual } ?: routine ?: updated ?: return null
+    return best.withHistory(current.last.time, sameOs.asReversed().asSequence()
+        .takeWhile { updated !== best || it.first.time >= old!!.last.time }
+        .map { it.first.time to it.rate!! })
 }
 
 /** Paired differences in mAh per hour or percentage points per hour. Positive means B saves energy. */

@@ -1,5 +1,5 @@
 -- All absolute times are UTC Unix milliseconds. Null is an unavailable reading.
-CREATE TABLE samples (
+CREATE TABLE IF NOT EXISTS samples (
     epoch_ms INTEGER PRIMARY KEY,
     elapsed_realtime_ms INTEGER NOT NULL,
     uptime_ms INTEGER NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE samples (
     os_build TEXT NOT NULL
 );
 
-CREATE TABLE snapshots (
+CREATE TABLE IF NOT EXISTS snapshots (
     epoch_ms INTEGER NOT NULL,
     origin TEXT NOT NULL,
     cycle_start_epoch_ms INTEGER NOT NULL,
@@ -40,11 +40,12 @@ CREATE TABLE snapshots (
     power_saver INTEGER,
     brightness_band INTEGER,
     weak_signal INTEGER,
+    clock_source TEXT NOT NULL CHECK (clock_source IN ('DEVICE', 'CYCLE')),
     PRIMARY KEY (epoch_ms, origin),
-    CHECK (epoch_ms = cycle_start_epoch_ms + elapsed_ms)
+    CHECK (clock_source = 'DEVICE' OR epoch_ms = cycle_start_epoch_ms + elapsed_ms)
 ) WITHOUT ROWID;
 
-CREATE TABLE uid_stats (
+CREATE TABLE IF NOT EXISTS uid_stats (
     epoch_ms INTEGER NOT NULL,
     origin TEXT NOT NULL,
     uid INTEGER NOT NULL,
@@ -66,9 +67,10 @@ CREATE TABLE uid_stats (
     FOREIGN KEY (epoch_ms, origin) REFERENCES snapshots ON DELETE CASCADE
 ) WITHOUT ROWID;
 
-CREATE INDEX uid_history ON uid_stats(uid, origin, epoch_ms);
+CREATE INDEX IF NOT EXISTS uid_history ON uid_stats(uid, origin, epoch_ms);
+CREATE INDEX IF NOT EXISTS by_source ON snapshots(origin, epoch_ms);
 
-CREATE TABLE uid_packages (
+CREATE TABLE IF NOT EXISTS uid_packages (
     epoch_ms INTEGER NOT NULL,
     origin TEXT NOT NULL,
     uid INTEGER NOT NULL,
@@ -78,7 +80,7 @@ CREATE TABLE uid_packages (
     FOREIGN KEY (epoch_ms, origin, uid) REFERENCES uid_stats ON DELETE CASCADE
 ) WITHOUT ROWID;
 
-CREATE TABLE uid_processes (
+CREATE TABLE IF NOT EXISTS uid_processes (
     epoch_ms INTEGER NOT NULL,
     origin TEXT NOT NULL,
     uid INTEGER NOT NULL,
@@ -89,7 +91,7 @@ CREATE TABLE uid_processes (
     FOREIGN KEY (epoch_ms, origin, uid) REFERENCES uid_stats ON DELETE CASCADE
 ) WITHOUT ROWID;
 
-CREATE TABLE traces (
+CREATE TABLE IF NOT EXISTS traces (
     epoch_ms INTEGER PRIMARY KEY,
     origin TEXT NOT NULL,
     capture_start_epoch_ms INTEGER,
@@ -103,7 +105,7 @@ CREATE TABLE traces (
     cpu_count INTEGER NOT NULL
 );
 
-CREATE TABLE trace_threads (
+CREATE TABLE IF NOT EXISTS trace_threads (
     trace_epoch_ms INTEGER NOT NULL REFERENCES traces ON DELETE CASCADE,
     ordinal INTEGER NOT NULL,
     tid INTEGER NOT NULL,
@@ -115,7 +117,7 @@ CREATE TABLE trace_threads (
     PRIMARY KEY (trace_epoch_ms, ordinal)
 ) WITHOUT ROWID;
 
-CREATE TABLE trace_rails (
+CREATE TABLE IF NOT EXISTS trace_rails (
     trace_epoch_ms INTEGER NOT NULL REFERENCES traces ON DELETE CASCADE,
     ordinal INTEGER NOT NULL,
     component TEXT NOT NULL,
@@ -123,7 +125,7 @@ CREATE TABLE trace_rails (
     PRIMARY KEY (trace_epoch_ms, ordinal)
 ) WITHOUT ROWID;
 
-CREATE TABLE studies (
+CREATE TABLE IF NOT EXISTS studies (
     created_epoch_ms INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
     variant_a TEXT NOT NULL,
@@ -131,7 +133,7 @@ CREATE TABLE studies (
     target_minutes INTEGER NOT NULL
 );
 
-CREATE TABLE runs (
+CREATE TABLE IF NOT EXISTS runs (
     start_epoch_ms INTEGER PRIMARY KEY REFERENCES samples,
     study_created_epoch_ms INTEGER NOT NULL REFERENCES studies ON DELETE CASCADE,
     variant TEXT NOT NULL CHECK(variant IN ('A','B')),
@@ -139,16 +141,16 @@ CREATE TABLE runs (
     automatic INTEGER NOT NULL
 );
 
-CREATE UNIQUE INDEX one_active ON runs((1)) WHERE end_epoch_ms IS NULL;
-CREATE INDEX runs_by_study ON runs(study_created_epoch_ms, start_epoch_ms);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active ON runs((1)) WHERE end_epoch_ms IS NULL;
+CREATE INDEX IF NOT EXISTS runs_by_study ON runs(study_created_epoch_ms, start_epoch_ms);
 
-CREATE VIEW uid_history_named AS
+CREATE VIEW IF NOT EXISTS uid_history_named AS
 SELECT u.*, s.cycle_start_epoch_ms, s.battery_ms,
        (SELECT group_concat(p.package_name, ', ') FROM uid_packages p
         WHERE p.epoch_ms=u.epoch_ms AND p.origin=u.origin AND p.uid=u.uid) AS packages
 FROM uid_stats u JOIN snapshots s USING (epoch_ms, origin);
 
-CREATE VIEW process_cpu AS
+CREATE VIEW IF NOT EXISTS process_cpu AS
 SELECT t.trace_epoch_ms, s.capture_start_epoch_ms, s.capture_end_epoch_ms, s.origin,
        t.uid, t.pid, t.process_name, SUM(t.cpu_ns) AS cpu_ns, COUNT(*) AS threads
 FROM trace_threads t JOIN traces s ON s.epoch_ms=t.trace_epoch_ms

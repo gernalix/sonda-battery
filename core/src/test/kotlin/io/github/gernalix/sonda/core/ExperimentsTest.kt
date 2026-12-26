@@ -42,4 +42,15 @@ class ExperimentsTest {
         val ongoing = a.copy(end = null)
         assertEquals(Exclusion.ACTIVE, studyReport(study, listOf(ongoing), emptyList()).results.single().exclusion)
     }
+
+    @Test fun incompleteChargeCoverageDoesNotBiasTheComparison() {
+        val longer = study.copy(minutes = 180)
+        val a = Run(study.id, Variant.A, sample(), sample(3))
+        val b = Run(study.id, Variant.B, sample(4), sample(7))
+        val points = listOf(sample(5), sample(1), sample(2).copy(chargeUah = null), sample(6))
+        val report = studyReport(longer, listOf(a, b), points)
+        assertEquals(1, report.pairs)
+        assertNull(report.energy)
+        assertEquals(1, report.level!!.n)
+    }
 }

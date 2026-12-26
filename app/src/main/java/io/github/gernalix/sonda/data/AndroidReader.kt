@@ -91,7 +91,7 @@ class AndroidReader(private val context: Context) {
                     val info = pm.getPackageInfo(pkg, 0)
                     if (info.applicationInfo?.uid == row.uid) row.copy(version = info.longVersionCode.toString()) else row
                 }.getOrDefault(row)
-            }, context = sample.context, os = sample.os,
+            }, context = sample.context, os = sample.os, observedEpochMs = sample.time,
         )
     }
 

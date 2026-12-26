@@ -23,7 +23,7 @@ data class ArchiveData(
     val hasData get() = sampleCount > 0 || snapshotCount > 0 || traceCount > 0 || studies.isNotEmpty()
 }
 
-internal const val SCHEMA_VERSION = 1
+internal const val SCHEMA_VERSION = 2
 
 internal fun SQLiteDatabase.schema(context: Context, asset: String) {
     // Our schema files contain only single statements, without triggers or string delimiters.
@@ -59,7 +59,17 @@ class Archive(private val context: Context, name: String? = "sonda.sqlite") :
     override fun onCreate(db: SQLiteDatabase) = db.schema(context, "archive.sql")
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Migrazione dello storico non disponibile.")
+        check(oldVersion == 1 && newVersion == 2) { "Versione dello storico non riconosciuta." }
+        // SQLiteOpenHelper wraps the migration in one transaction. Preserve the earlier clock
+        // as a reconstructed value, without pretending to know the device acquisition time.
+        val tables = listOf("snapshots", "uid_stats", "uid_packages", "uid_processes")
+        db.execSQL("DROP VIEW uid_history_named")
+        db.execSQL("DROP INDEX uid_history")
+        for (table in tables.asReversed()) db.execSQL("ALTER TABLE $table RENAME TO ${table}_v1")
+        db.schema(context, "archive.sql")
+        db.execSQL("INSERT INTO snapshots SELECT *, 'CYCLE' FROM snapshots_v1")
+        for (table in tables.drop(1)) db.execSQL("INSERT INTO $table SELECT * FROM ${table}_v1")
+        for (table in tables.asReversed()) db.execSQL("DROP TABLE ${table}_v1")
     }
 
     fun <T> atomic(block: Archive.() -> T): T {
@@ -89,7 +99,8 @@ class Archive(private val context: Context, name: String? = "sonda.sqlite") :
         val key = snapshot.context
         db.row("snapshots", time, source, snapshot.cycleStart, snapshot.elapsedMs, snapshot.batteryMs,
             snapshot.screenOffMs, snapshot.os, snapshot.capacityMah, snapshot.ignoredLines, key?.screen,
-            key?.link?.name, key?.night, key?.place?.name, key?.saver, key?.brightnessBand, key?.weakSignal)
+            key?.link?.name, key?.night, key?.place?.name, key?.saver, key?.brightnessBand, key?.weakSignal,
+            if (snapshot.observedEpochMs != null) "DEVICE" else "CYCLE")
         snapshot.consumers.forEachIndexed { index, row ->
             db.row("uid_stats", time, source, row.uid, index, row.version, row.mah, row.cpuMs, row.awakeMs,
                 row.alarms, row.jobs, row.jobMs, row.mobileBytes, row.wifiBytes, row.gpsMs, row.bluetoothMs,
@@ -123,7 +134,7 @@ class Archive(private val context: Context, name: String? = "sonda.sqlite") :
         val end = run.end
         if (end == null) {
             save(run.start)
-            writableDatabase.row("runs", run.start.time, run.studyId, run.variant.name, null, false)
+            writableDatabase.row("runs", run.start.time, run.studyId, run.variant.name, null, run.automatic)
         } else {
             save(end)
             writableDatabase.compileStatement(
@@ -209,7 +220,8 @@ class Archive(private val context: Context, name: String? = "sonda.sqlite") :
             intOrNull(14), optionalBool(15),
         )
         return Snapshot(getLong(2), getLong(3), getLong(4), longOrNull(5), consumers,
-            Origin.valueOf(getString(1)), getString(6), contextKey, intOrNull(7), getInt(8))
+            Origin.valueOf(getString(1)), getString(6), contextKey, intOrNull(7), getInt(8),
+            getLong(0).takeIf { getString(16) == "DEVICE" })
     }
 
     private fun Cursor.traceRow(): TraceSummary {

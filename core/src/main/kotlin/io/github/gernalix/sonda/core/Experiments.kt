@@ -11,6 +11,7 @@ data class Result(
     val pointsPerHour: Double?,
     val exclusion: Exclusion?,
     val pair: Int? = null,
+    val screenFraction: Double? = null,
 )
 
 data class StudyReport(
@@ -24,8 +25,13 @@ private fun measure(run: Run, samples: List<Sample>, target: Long): Result {
     val end = run.end ?: return Result(run, 0, null, null, Exclusion.ACTIVE)
     val start = run.start
     val dt = end.elapsed - start.elapsed
-    val points = listOf(start) + samples.filter { it.time > start.time && it.time < end.time } + end
+    val index = samples.binarySearchBy(start.time) { it.time }
+    val first = if (index >= 0) index + 1 else -index - 1
+    val inside = samples.subList(first, samples.size).takeWhile { it.time < end.time }
+    val points = listOf(start) + inside + end
     val data = discharge(points, run.range!!)
+    val energy = data.mahPerHour.takeIf { data.chargeMs == dt }
+    val level = data.pointsPerHour.takeIf { data.levelMs == dt }
     val exclusion = when {
         end.time <= start.time || start.boot != end.boot || dt <= 0 -> Exclusion.GAP
         points.any { it.plugged == true } -> Exclusion.POWER
@@ -33,13 +39,14 @@ private fun measure(run: Run, samples: List<Sample>, target: Long): Result {
         dt < target -> Exclusion.SHORT
         points.any { it.os != start.os || it.link != start.link || it.saver != start.saver ||
             it.place != start.place || it.night != start.night } -> Exclusion.CONDITIONS
-        data.mahPerHour == null && data.pointsPerHour == null -> Exclusion.GAP
+        energy == null && level == null -> Exclusion.GAP
         else -> null
     }
-    return Result(run, dt, data.mahPerHour, data.pointsPerHour, exclusion)
+    val screen = if (inside.isEmpty()) null else inside.count { it.screen }.toDouble() / inside.size
+    return Result(run, dt, energy, level, exclusion, screenFraction = screen)
 }
 
-private fun Result.matches(other: Result, samples: List<Sample>): Boolean {
+private fun Result.matches(other: Result): Boolean {
     val a = run.start
     val b = other.run.start
     if (a.os != b.os || a.context != b.context || run.end?.context != other.run.end?.context) return false
@@ -47,12 +54,8 @@ private fun Result.matches(other: Result, samples: List<Sample>): Boolean {
     if (a.tempDeciC != null && b.tempDeciC != null && abs(a.tempDeciC - b.tempDeciC) > 50) return false
     if (a.level != null && b.level != null && abs(a.level - b.level) > 25) return false
     if (abs(a.time - b.time) > 7 * DAY) return false
-    fun screenFraction(item: Result): Double? {
-        val inside = samples.filter { it.time > item.run.start.time && it.time < item.run.end!!.time }
-        return if (inside.isEmpty()) null else inside.count { it.screen }.toDouble() / inside.size
-    }
-    val x = screenFraction(this)
-    val y = screenFraction(other)
+    val x = screenFraction
+    val y = other.screenFraction
     if (x != null && y != null && abs(x - y) > .25) return false
     return (mahPerHour != null && other.mahPerHour != null) ||
         (pointsPerHour != null && other.pointsPerHour != null)
@@ -60,8 +63,9 @@ private fun Result.matches(other: Result, samples: List<Sample>): Boolean {
 
 /** Pair each session at most once, in chronological order, with the closest compatible opposite arm. */
 fun studyReport(study: Study, runs: List<Run>, samples: List<Sample>): StudyReport {
+    val ordered = samples.sortedBy { it.time }
     val measured = runs.filter { it.studyId == study.id }.sortedBy { it.start.time }
-        .map { measure(it, samples, study.minutes * MINUTE) }.toMutableList()
+        .map { measure(it, ordered, study.minutes * MINUTE) }.toMutableList()
     val waiting = mutableListOf<Int>()
     val energy = mutableListOf<Double>()
     val level = mutableListOf<Double>()
@@ -70,7 +74,7 @@ fun studyReport(study: Study, runs: List<Run>, samples: List<Sample>): StudyRepo
         val here = measured[i]
         if (here.exclusion != null) continue
         val j = waiting.lastOrNull {
-            measured[it].run.variant != here.run.variant && measured[it].matches(here, samples)
+            measured[it].run.variant != here.run.variant && measured[it].matches(here)
         }
         if (j == null) {
             waiting.add(i)

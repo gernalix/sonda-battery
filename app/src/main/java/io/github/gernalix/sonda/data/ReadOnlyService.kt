@@ -22,7 +22,7 @@ class ReadOnlyService : IReadOnly.Stub() {
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
         thread(name = "sonda-reader") {
             val command = if (trace) listOf("/system/bin/perfetto", "--txt", "-c", "-", "-o", "-")
-                else listOf("/system/bin/dumpsys", "batterystats", "-c", "--charged")
+                else listOf("/system/bin/dumpsys", "-t", "25", "batterystats", "-c", "--charged")
             var process: java.lang.Process? = null
             try {
                 val child = ProcessBuilder(command).start()

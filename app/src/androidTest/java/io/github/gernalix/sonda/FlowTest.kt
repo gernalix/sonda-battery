@@ -32,6 +32,14 @@ class FlowTest {
         waitFor("Temperatura")
         tap("Temperatura")
         ui.onNodeWithContentDescription("Lettura precedente").performScrollTo().performClick()
+        waitFor("96 / 97")
+        tap("Corrente")
+        ui.onNodeWithText("96 / 97").assertExists()
+        tap("Analizza questo intervallo")
+        waitFor("Stime Android")
+        ui.onNodeWithText("Cambia").assertExists()
+        tap("24 h")
+        ui.waitUntil(20000) { ui.onAllNodesWithText("Cambia").fetchSemanticsNodes().isEmpty() }
         tap("Consumi")
         tap("Processi e thread")
         waitFor("Tempo CPU totale")
@@ -46,5 +54,22 @@ class FlowTest {
         waitFor("Archivio locale")
         ui.onNodeWithText("Archivio locale").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Esporta tutto in SQLite").assertIsNotEnabled()
+    }
+
+    @Test fun demoRegressionLinksToProcessEvidenceAndBack() {
+        tap("Esplora con dati di esempio")
+        waitFor("Demo · dati simulati")
+        tap("Analisi")
+        waitFor("Aumenti da verificare")
+        ui.onAllNodes(hasText("Note") and hasClickAction()).onFirst().performScrollTo().performClick()
+        waitFor("UID 10102")
+        waitFor("Cambio di versione dell’app")
+        waitFor("Thread nelle tracce")
+        tap("Apri tracce CPU")
+        waitFor("Tempo CPU totale")
+        ui.onNodeWithContentDescription("Indietro").performClick()
+        waitFor("UID 10102")
+        tap("Esci dalla demo")
+        waitFor("Avvia monitoraggio")
     }
 }

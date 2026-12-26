@@ -31,8 +31,10 @@ fun Snapshot.cycle() = Frame(
 /** Never subtract a reset or mix an imported report with a local capture. */
 fun between(a: Snapshot, b: Snapshot): Frame? {
     if (a.cycleStart != b.cycleStart || a.origin != b.origin || b.time <= a.time) return null
+    val elapsed = b.elapsedMs - a.elapsedMs
+    if (elapsed <= 0 || kotlin.math.abs((b.time - a.time) - elapsed) > MINUTE) return null
     val dt = b.batteryMs - a.batteryMs
-    if (dt !in 1..(b.time - a.time + 1000)) return null
+    if (dt !in 1..(elapsed + 1000)) return null
     val previous = a.consumers.associateBy { it.uid }
     val users = b.consumers.mapNotNull { current ->
         val old = previous[current.uid] ?: return@mapNotNull null
@@ -50,6 +52,18 @@ fun intervals(snapshots: List<Snapshot>): List<Frame> =
     snapshots.groupBy { it.origin }.values.flatMap { source ->
         source.sortedBy { it.time }.zipWithNext(::between).filterNotNull()
     }.sortedBy { it.range.end }
+
+/** Match a selected reading to an actual pair of complete reports per source. */
+fun atReading(snapshots: List<Snapshot>, range: TimeRange, time: Long): List<Frame> {
+    if (time !in range) return emptyList()
+    return snapshots.filter { it.time in range }.groupBy { it.origin }.values.mapNotNull { source ->
+        val ordered = source.sortedBy { it.time }
+        val index = ordered.binarySearchBy(time) { it.time }
+        val right = if (index >= 0) index else -index - 1
+        fun adjacent(i: Int) = if (i in 1 until ordered.size) between(ordered[i - 1], ordered[i]) else null
+        adjacent(right) ?: if (index >= 0) adjacent(right + 1) else null
+    }.sortedBy { it.range.length }
+}
 
 private fun List<Consumer>.combine(): Consumer {
     fun sum(f: (Consumer) -> Long?) = mapNotNull(f).takeIf { it.isNotEmpty() }?.sum()
@@ -155,7 +169,7 @@ fun regressions(history: List<Frame>, after: Long): Map<Identity, Comparison> {
         val os = if (previousOs != null && current.frame.os.isNotBlank()) older.filter {
             it.frame.os == previousOs && it.row.version == current.row.version
         } else emptyList()
-        val matched = current.frame.context != null && current.screenBand != null
+        val matched = current.frame.context != null && current.screenBand != null && current.foregroundBand != null
         val start = current.frame.range.start
         val changedApp = compare(current.rate, app.map { it.rate }, start, ChangeKind.APP_UPDATE,
             previousVersion, current.row.version, matched)
@@ -163,8 +177,15 @@ fun regressions(history: List<Frame>, after: Long): Map<Identity, Comparison> {
             previousOs, current.frame.os, matched)
         val routine = compare(current.rate, same.map { it.rate }, start, matched = matched)
         val findings = listOfNotNull(changedApp, changedOs, routine)
-        val best = findings.firstOrNull { it.unusual } ?: findings.firstOrNull()
-        if (best != null) result[uid] = best
+        val best = findings.firstOrNull { it.unusual } ?: findings.firstOrNull() ?: continue
+        val floor = when (best.kind) {
+            ChangeKind.APP_UPDATE -> app.last().frame.range.end
+            ChangeKind.OS_UPDATE -> os.last().frame.range.end
+            ChangeKind.ROUTINE -> Long.MIN_VALUE
+        }
+        result[uid] = best.withHistory(current.frame.range.end, same.asReversed().asSequence()
+            .takeWhile { it.frame.range.start >= floor }
+            .map { it.frame.range.start to it.rate })
     }
     return result
 }

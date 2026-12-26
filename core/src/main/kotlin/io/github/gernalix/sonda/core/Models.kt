@@ -102,8 +102,10 @@ data class Snapshot(
     val context: ContextKey? = null,
     val capacityMah: Int? = null,
     val ignoredLines: Int = 0,
+    /** Device wall clock at acquisition, when available. Not the import time. */
+    val observedEpochMs: Long? = null,
 ) {
-    val time get() = cycleStart + elapsedMs
+    val time get() = observedEpochMs ?: (cycleStart + elapsedMs)
 }
 
 data class Frame(

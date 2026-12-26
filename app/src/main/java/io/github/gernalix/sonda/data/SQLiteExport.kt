@@ -82,7 +82,8 @@ internal object SQLiteExport {
             d.totalMah, d.totalPoints, d.mahPerHour, d.pointsPerHour)
         for (f in s.foreground) row("selected_app_usage", f.packageName, s.labels[f.packageName], f.activeMs)
         fun compare(origin: String?, uid: Int?, c: Comparison) {
-            row("selected_comparisons", origin, uid, c.kind.name, c.since, c.observed, c.reference,
+            row("selected_comparisons", origin, uid, c.kind.name, c.since, c.intervalEnd,
+                c.elevatedSince, c.elevatedIntervals, c.observed, c.reference,
                 c.mad, c.count, c.unusual, c.matchedContext, c.before, c.after)
         }
         s.anomaly?.let { compare(null, null, it) }
@@ -99,7 +100,7 @@ internal object SQLiteExport {
         }
         for ((key, study) in s.studies) {
             for (r in study.results) {
-                row("run_results", r.run.start.time, r.duration.takeIf { r.run.end != null },
+                row("run_results", r.run.start.time, r.duration.takeIf { r.run.end != null }, r.screenFraction,
                     r.mahPerHour, r.pointsPerHour, r.exclusion?.name, r.pair)
             }
             fun estimate(unit: String, e: Estimate?) {

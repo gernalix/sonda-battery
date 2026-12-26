@@ -45,6 +45,7 @@ object BatteryCheckin {
         val packages = mutableMapOf<Int, MutableSet<String>>()
         val rows = mutableMapOf<Int, Row>()
         var start = 0L
+        var observed: Long? = null
         var elapsed = -1L
         var onBattery = -1L
         var off: Long? = null
@@ -55,6 +56,12 @@ object BatteryCheckin {
         var packageCount = 0
 
         lines(reader) { line ->
+            if (line.startsWith("# sonda_epoch_ms=")) {
+                require(observed == null && elapsed < 0L) { "Ora di acquisizione duplicata o fuori posizione." }
+                observed = line.substringAfter('=').toLongOrNull()?.takeIf { it in 946684800000L..4102444800000L }
+                    ?: throw IllegalArgumentException("Ora di acquisizione non valida nel report.")
+                return@lines
+            }
             // History can be several MB. Do not retain, parse or log it.
             if (!line.startsWith("9,")) return@lines
             val header = line.split(',', limit = 5)
@@ -146,7 +153,9 @@ object BatteryCheckin {
             it.jobs != null || it.alarms != null || it.processes.isNotEmpty() || it.foregroundMs != null ||
             it.bluetoothMs != null || it.mobileBytes != null || it.wifiBytes != null }
         require(users.isNotEmpty()) { "Il report non contiene statistiche per UID riconoscibili." }
-        return Snapshot(start, elapsed, onBattery, off, users, origin, os, capacityMah = capacity, ignoredLines = ignored)
+        require(observed == null || observed!! >= start) { "L’acquisizione precede l’inizio del ciclo Android." }
+        return Snapshot(start, elapsed, onBattery, off, users, origin, os, capacityMah = capacity,
+            ignoredLines = ignored, observedEpochMs = observed)
     }
 
     private inline fun lines(reader: Reader, consume: (String) -> Unit) {

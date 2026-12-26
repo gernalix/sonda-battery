@@ -17,9 +17,9 @@ import io.github.gernalix.sonda.core.*
 import java.util.Calendar
 
 @Composable
-fun Analysis(s: Dashboard) {
+fun Analysis(s: Dashboard, section: Int, selectSection: (Int) -> Unit) {
     val nav = actions
-    var view by rememberSaveable { mutableIntStateOf(if (s.rankings.isEmpty()) 1 else 0) }
+    val view = if (section >= 0) section else if (s.rankings.isEmpty()) 1 else 0
     var calendar by rememberSaveable { mutableStateOf(false) }
     val durations = listOf(3, 12, 24, 168, 720)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -41,12 +41,15 @@ fun Analysis(s: Dashboard) {
         Txt(span(s.range), 14, FontWeight.Medium, c.muted, Modifier.weight(1f))
         if (s.window.fixed != null) LinkButton("Cambia", { calendar = true })
     }
-    Choose(listOf("Consumi", "Cronologia", "Uso app"), view) { view = it }
+    Choose(listOf("Consumi", "Cronologia", "Uso app"), view, selectSection)
     if (s.data.limitedHistory) Note("Analisi parziale",
         "Questa vista usa le letture più recenti. Riduci il periodo o esporta tutto in SQLite per consultare lo storico completo.", true)
     when (view) {
         0 -> UidList(s)
-        1 -> History(s)
+        1 -> History(s) {
+            nav.model.select(Window(fixed = it))
+            selectSection(0)
+        }
         2 -> ForegroundList(s)
     }
     Panel(padding = 16) {
@@ -74,7 +77,6 @@ private fun DateRangeDialog(range: TimeRange, now: Long, dismiss: () -> Unit, ap
     }
     val invalid = when {
         start >= end -> "La fine deve seguire l’inizio."
-        end - start > 30 * DAY -> "Scegli al massimo 30 giorni per volta."
         end > maxOf(now, range.end) -> "La fine è nel futuro."
         else -> null
     }
@@ -83,7 +85,12 @@ private fun DateRangeDialog(range: TimeRange, now: Long, dismiss: () -> Unit, ap
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 ActionLine(G.Calendar, "Inizio", time(start, "d MMM yyyy · HH:mm"), onClick = { pick(start) { start = it } })
-                ActionLine(G.Calendar, "Fine", time(end, "d MMM yyyy · HH:mm"), onClick = { pick(end) { end = it } })
+                ActionLine(G.Calendar, "Fine", time(end, "d MMM yyyy · HH:mm"), onClick = {
+                    pick(end) { minute ->
+                        val latest = maxOf(now, range.end)
+                        end = if (minute <= latest) minOf(latest, minute + MINUTE - 1) else minute
+                    }
+                })
                 if (invalid != null) Txt(invalid, 14, color = c.error)
             }
         },
@@ -93,12 +100,19 @@ private fun DateRangeDialog(range: TimeRange, now: Long, dismiss: () -> Unit, ap
 }
 
 @Composable
-private fun History(s: Dashboard) {
+private fun History(s: Dashboard, inspect: (TimeRange) -> Unit) {
     val nav = actions
     val d = s.discharge
     Panel {
         Subheading("Cronologia")
-        if (d.samples.size > 1) Timeline(d, s.range, expanded = true)
+        if (d.samples.size > 1) Timeline(d, s.range, expanded = true) { point ->
+            val frames = remember(s.data.snapshots, s.range, point.time) {
+                atReading(s.data.snapshots, s.range, point.time)
+            }
+            frames.forEach { frame ->
+                ReportAtReading(s, frame, inspect)
+            }
+        }
         else {
             Txt(if (d.samples.isEmpty()) "Nessun campione nel periodo." else "È presente una sola lettura. Il grafico richiede almeno due campioni.", color = c.muted)
             if (!s.demo) Primary("Registra ora", G.Plus, subtle = true, onClick = nav.model::record)
@@ -144,6 +158,35 @@ private fun History(s: Dashboard) {
 }
 
 @Composable
+private fun ReportAtReading(s: Dashboard, frame: Frame, inspect: (TimeRange) -> Unit) {
+    val top = remember(frame) {
+        frame.consumers.filter { (it.mah ?: 0.0) > 0.0 || (it.cpuMs ?: 0L) > 0L }
+            .sortedWith(compareByDescending<Consumer> { it.mah }.thenByDescending { it.cpuMs }).take(3)
+    }
+    if (top.isEmpty()) return
+    Line()
+    Subheading("Attività nel periodo")
+    Txt("${frame.origin.label()} · ${span(frame.range)}", 13, FontWeight.Medium, c.brand)
+    Txt("Totali fra i due report che comprendono questa lettura. I valori non sono istantanei.",
+        13, color = c.muted)
+    top.forEach { app ->
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            PairLine(s.label(app), fmt(app.mah, 2, " mAh"))
+            val detail = buildList {
+                app.cpuMs?.let { add("CPU ${duration(it)}") }
+                app.awakeMs?.let { add("Wakelock ${duration(it)}") }
+                app.gpsMs?.takeIf { it > 0 }?.let { add("GPS ${duration(it)}") }
+                app.bluetoothMs?.takeIf { it > 0 }?.let { add("Bluetooth ${duration(it)}") }
+                app.jobs?.takeIf { it > 0 }?.let { add("$it job") }
+                app.alarms?.takeIf { it > 0 }?.let { add("$it allarmi") }
+            }
+            if (detail.isNotEmpty()) Txt(detail.joinToString(" · "), 12, color = c.muted)
+        }
+    }
+    Primary("Analizza questo intervallo", G.Bars, subtle = true) { inspect(frame.range) }
+}
+
+@Composable
 private fun UidList(s: Dashboard) {
     val nav = actions
     val sources = s.cycles.keys.toList()
@@ -158,7 +201,7 @@ private fun UidList(s: Dashboard) {
         return
     }
     var source by rememberSaveable(sources.joinToString()) { mutableStateOf(s.bestRank?.origin ?: s.lastCycle?.origin ?: sources.first()) }
-    var whole by rememberSaveable(source) { mutableStateOf(s.rankings[source]?.rows?.isEmpty() != false) }
+    var whole by rememberSaveable(source, s.window) { mutableStateOf(s.rankings[source]?.rows?.isEmpty() != false) }
     var limit by rememberSaveable(source, whole) { mutableIntStateOf(12) }
     var query by rememberSaveable { mutableStateOf("") }
     if (sources.size > 1) Options(sources.map { it.label() }, sources.indexOf(source)) { source = sources[it] }
@@ -174,6 +217,8 @@ private fun UidList(s: Dashboard) {
             Txt("${source.label()} · ${duration(summary.duration)} a batteria" +
                 if (whole) " · dal reset delle statistiche" else " · ${summary.frames} intervalli completi", 13, color = c.muted)
             if (whole) Txt("Il ciclo usa i totali dell’ultimo report disponibile. Può iniziare prima del periodo selezionato.", 13, color = c.muted)
+            if (!s.demo && latest != null && latest.observedEpochMs == null)
+                Txt("Ora del report ricostruita dall’inizio del ciclo Android. Un cambio dell’orologio può spostarla.", 13, color = c.orange)
             if (latest != null && latest.ignoredLines > 0) Txt("Report parziale · ${latest.ignoredLines} righe ignorate.", 13, color = c.orange)
         } else {
             Txt("Servono almeno due report dello stesso ciclo dentro questo intervallo. Puoi consultare l’intero ciclo con un solo report.", 14, color = c.muted)
@@ -256,6 +301,14 @@ fun ComparisonCard(change: Comparison) {
         PairLine("Differenza", signed(change.difference, 1, " mAh/h"))
         if (change.percent != null) PairLine("Scostamento", signed(change.percent, 0, "%"))
         PairLine("Inizio intervallo", time(change.since, "d MMM · HH:mm"))
+        change.intervalEnd?.let { PairLine("Fine intervallo", time(it, "d MMM · HH:mm")) }
+        change.elevatedSince?.let { first ->
+            if (change.elevatedIntervals > 1)
+                Txt("Aumento osservato in ${change.elevatedIntervals} intervalli simili dal ${time(first, "d MMM · HH:mm")}. Gli intervalli non osservati restano incerti.",
+                    14, FontWeight.Medium, c.orange)
+            else Txt("Un solo intervallo sopra la soglia. Ripeti la misura prima di trarre conclusioni.",
+                14, FontWeight.Medium, c.orange)
+        }
         Txt("${change.count} intervalli precedenti confrontabili in 30 giorni. Deviazione mediana assoluta ${fmt(change.mad, 1)} mAh/h. " +
             if (!change.matchedContext) "Contesto parziale, confidenza bassa." else "Contesto simile agli estremi. La coincidenza non prova la causa.", 13, color = c.muted)
     }

@@ -129,6 +129,25 @@ class ArchiveTest {
         }
     }
 
+    @Test fun sourceClockAndNullMeasurementsArePreservedWithoutOpaquePayloads() {
+        val seed = Example.create(epoch).snapshots.last()
+        val measured = seed.copy(origin = Origin.SHIZUKU, observedEpochMs = epoch + 487_321,
+            consumers = listOf(Consumer(10101, listOf("org.example.one", "org.example.two"), cpuMs = 1200)))
+        val imported = measured.copy(origin = Origin.ADB, context = null, observedEpochMs = null)
+        Archive(context, null).use { store ->
+            assertTrue(store.save(measured))
+            assertTrue(store.save(imported))
+            val data = store.load(TimeRange(epoch - DAY, epoch + HOUR))
+            assertEquals(listOf(imported, measured), data.snapshots)
+            val db = store.readableDatabase
+            assertEquals("DEVICE", db.scalar("SELECT clock_source FROM snapshots WHERE origin='SHIZUKU'"))
+            assertEquals("CYCLE", db.scalar("SELECT clock_source FROM snapshots WHERE origin='ADB'"))
+            assertEquals("null", db.scalar("SELECT typeof(estimated_mah) FROM uid_stats LIMIT 1"))
+            assertEquals("2", db.scalar("SELECT count(*) FROM uid_history_named"))
+            assertEquals("4", db.scalar("SELECT count(*) FROM uid_packages"))
+        }
+    }
+
     @Test fun noPartialWritesAndUniqueActiveSession() {
         val example = Example.create(epoch)
         Archive(context, null).use { store ->
