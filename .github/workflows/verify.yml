@@ -12,17 +12,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  core:
+  verify:
     if: github.repository == 'gernalix/sonda-battery' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Sorgenti
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Test del motore su dati sintetici
+      - name: Verifica Gradle e configura JDK 17
         run: |
           echo '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          ./gradlew --no-daemon --console=plain :core:test
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Test del motore su dati sintetici
+        run: ./gradlew --console=plain :core:test
+      - name: Compilazione e lint Android
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - name: Emulatore Android 15 e test di interfaccia e persistenza
+        timeout-minutes: 15
+        run: |
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          sdkmanager "emulator" "platform-tools" "system-images;android-35;default;x86_64" > /dev/null
+          echo no | avdmanager create avd --name SondaCI --package "system-images;android-35;default;x86_64" --device pixel_6
+          emulator -avd SondaCI -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics \
+            -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done' \
+            || { tail -n 40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          ./gradlew --console=plain :app:connectedDebugAndroidTest

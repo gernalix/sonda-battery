@@ -1,5 +1,8 @@
 package io.github.gernalix.sonda.core
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
+
 const val MINUTE = 60_000L
 const val HOUR = 60 * MINUTE
 const val DAY = 24 * HOUR
@@ -9,10 +12,11 @@ enum class Place { UNSET, HOME, AWAY }
 enum class Origin { SHIZUKU, ADB, DEMO }
 
 /** Instantaneous, local readings. Null means "not provided", including OEM sentinel values. */
+@Serializable
 data class Sample(
-    val time: Long,
-    val elapsed: Long,
-    val uptime: Long,
+    @SerialName("epochMs") val time: Long,
+    @SerialName("elapsedRealtimeMs") val elapsed: Long,
+    @SerialName("uptimeMs") val uptime: Long,
     val boot: Int?,
     val level: Int?,
     val chargeUah: Long?,
@@ -43,6 +47,7 @@ data class Sample(
     )
 }
 
+@Serializable
 data class ContextKey(
     val screen: Boolean,
     val link: Link,
@@ -53,16 +58,19 @@ data class ContextKey(
     val weakSignal: Boolean?,
 )
 
-data class TimeRange(val start: Long, val end: Long) {
+@Serializable
+data class TimeRange(@SerialName("startEpochMs") val start: Long, @SerialName("endEpochMs") val end: Long) {
     init { require(end >= start) }
     val length get() = end - start
     operator fun contains(time: Long) = time in start..end
     operator fun contains(range: TimeRange) = range.start >= start && range.end <= end
 }
 
+@Serializable
 data class ProcessCpu(val name: String, val cpuMs: Long)
 
 /** A single Android UID. A shared UID is never multiplied by its number of packages. */
+@Serializable
 data class Consumer(
     val uid: Int,
     val packages: List<String> = emptyList(),
@@ -88,8 +96,9 @@ data class Consumer(
     }
 }
 
+@Serializable
 data class Snapshot(
-    val cycleStart: Long,
+    @SerialName("cycleStartEpochMs") val cycleStart: Long,
     val elapsedMs: Long,
     val batteryMs: Long,
     val screenOffMs: Long?,
@@ -103,6 +112,7 @@ data class Snapshot(
     val time get() = cycleStart + elapsedMs
 }
 
+@Serializable
 data class Frame(
     val range: TimeRange,
     val batteryMs: Long,
@@ -116,8 +126,10 @@ data class Frame(
     fun rate(item: Consumer): Double? = if (batteryMs >= MINUTE) item.mah?.times(HOUR)?.div(batteryMs) else null
 }
 
+@Serializable
 data class Foreground(val packageName: String, val activeMs: Long)
 
+@Serializable
 data class ThreadCpu(
     val tid: Int,
     val pid: Int?,
@@ -126,9 +138,11 @@ data class ThreadCpu(
     val cpuNs: Long,
     val uid: Int? = null,
 )
+@Serializable
 data class Rail(val name: String, val energyUws: Long)
+@Serializable
 data class TraceSummary(
-    val time: Long,
+    @SerialName("epochMs") val time: Long,
     val origin: Origin,
     val durationNs: Long,
     val threads: List<ThreadCpu>,
@@ -143,14 +157,16 @@ data class TraceSummary(
 
 enum class Variant { A, B }
 
+@Serializable
 data class Study(
-    val id: Long,
+    @SerialName("createdEpochMs") val id: Long,
     val title: String,
     val a: String,
     val b: String,
     val minutes: Int,
 )
 
+@Serializable
 data class Run(
     val studyId: Long,
     val variant: Variant,

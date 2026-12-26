@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Sonda"
-include(":core")
+include(":core", ":app")
