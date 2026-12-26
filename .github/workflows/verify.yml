@@ -29,6 +29,26 @@ jobs:
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Verifica dello schema SQLite, delle query e dello strumento ADB
+        run: |
+          python3 tools/sonda_adb.py --help > /dev/null
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys=ON")
+          for name in ("archive.sql", "report.sql"):
+              db.executescript(Path("app/src/main/assets", name).read_text())
+          queries = Path("tools/analisi.sql").read_text().splitlines()
+          db.executescript("\n".join(line for line in queries if not line.startswith(".")))
+          assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+          assert not db.execute("PRAGMA foreign_key_check").fetchall()
+          for name, in db.execute("SELECT name FROM sqlite_schema WHERE type IN ('table', 'view')"):
+              for _, column, kind, *_ in db.execute(f'PRAGMA table_info("{name}")'):
+                  if column.endswith("epoch_ms"):
+                      assert kind == "INTEGER", f"{name}.{column}"
+          PY
       - name: Test del motore su dati sintetici
         run: ./gradlew --console=plain :core:test
       - name: Compilazione e lint Android

@@ -12,7 +12,11 @@ class FlowTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun waitFor(label: String) {
-        ui.waitUntil(20000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            ui.waitUntil(20000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        } catch (failure: ComposeTimeoutException) {
+            throw AssertionError("Manca il testo «$label»", failure)
+        }
     }
 
     private fun tap(label: String) {
@@ -37,9 +41,11 @@ class FlowTest {
         ui.onNodeWithText("96 / 97").assertExists()
         tap("Analizza questo intervallo")
         waitFor("Stime Android")
-        ui.onNodeWithText("Cambia").assertExists()
+        waitFor("Cambia")
+        ui.onNodeWithText("24 h").assertIsDisplayed()
         tap("24 h")
-        ui.waitUntil(20000) { ui.onAllNodesWithText("Cambia").fetchSemanticsNodes().isEmpty() }
+        ui.waitUntil(20000) { ui.onAllNodes(hasText("24 h") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Cambia").assertDoesNotExist()
         tap("Consumi")
         tap("Processi e thread")
         waitFor("Tempo CPU totale")

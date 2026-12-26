@@ -77,4 +77,11 @@ class PerfettoTest {
         listOf(byteArrayOf(10, 4, 1), byteArrayOf(4, 4), byteArrayOf(), "not a trace".toByteArray())
             .forEach { input -> assertThrows(IllegalArgumentException::class.java) { parse(input) } }
     }
+
+    @Test fun keepsAllMeasuredThreadsBeyondTheFirstPage() {
+        val events = (1L..126L).fold(ByteArray(0)) { fields, i -> fields + event(i * 500, i - 1, i) }
+        val summary = parse(packet(1, events))
+        assertEquals(125, summary.threads.size)
+        assertEquals(summary.cpuNs, summary.threads.sumOf { it.cpuNs })
+    }
 }

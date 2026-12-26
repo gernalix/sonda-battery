@@ -1,6 +1,9 @@
 package io.github.gernalix.sonda.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -32,6 +35,15 @@ fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
     if (!ranking.cumulative && change == null) {
         Note("Riferimento in costruzione", "Servono cinque intervalli simili prima di valutare anomalie o cambi di versione.")
     }
+    val periods = remember(s.data.snapshots, s.range, user.uid, user.packages, ranking.origin) {
+        intervals(s.data.snapshots.filter { it.origin == ranking.origin && it.time in s.range }
+            .map { snapshot ->
+                snapshot.copy(consumers = snapshot.consumers.filter {
+                    it.uid == user.uid && it.packages == user.packages
+                })
+            })
+    }
+    if (!ranking.cumulative && periods.size >= 2) UserPeriods(periods)
     val hints = buildList {
         val duration = ranking.duration.coerceAtLeast(1)
         if ((user.awakeMs ?: 0) > duration / 10) add("Wakelock per oltre il 10% del tempo a batteria. Verifica le attività che tengono sveglia la CPU.")
@@ -73,7 +85,9 @@ fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
     Panel {
         Subheading("CPU per processo")
         if (user.processes.isEmpty()) Txt("Il sistema non ha fornito tempi CPU separati in questa lettura.", 14, color = c.muted)
-        user.processes.forEach { p -> PairLine(p.name, duration(p.cpuMs)) }
+        var limit by rememberSaveable { mutableIntStateOf(8) }
+        user.processes.take(limit).forEach { p -> PairLine(p.name, duration(p.cpuMs)) }
+        if (limit < user.processes.size) LinkButton("Mostra altri processi", { limit += 15 })
         Primary("Apri tracce CPU", G.Cpu, subtle = true) { nav.go(Page.TRACES) }
     }
     val selectedRange = ranking.range
@@ -81,6 +95,7 @@ fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
         val whenCaptured = trace.capturedRange ?: return@mapNotNull null
         if (selectedRange == null || whenCaptured !in selectedRange || trace.origin != ranking.origin)
             return@mapNotNull null
+        if (!ranking.cumulative && periods.none { whenCaptured in it.range }) return@mapNotNull null
         val threads = trace.threads.filter { it.uid == user.uid }
         if (threads.isEmpty()) return@mapNotNull null
         trace to threads
@@ -88,16 +103,41 @@ fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
     if (linked.isNotEmpty()) Panel {
         Subheading("Thread nelle tracce")
         Txt("Solo tracce della stessa fonte comprese nel periodo. La CPU osservata è un indizio, non una quota dei mAh.", 13, color = c.muted)
-        linked.take(4).forEach { (trace, threads) ->
+        var limit by rememberSaveable { mutableIntStateOf(4) }
+        linked.take(limit).forEach { (trace, threads) ->
             ActionLine(G.Cpu, time(trace.captureStartEpochMs!!, "d MMM · HH:mm:ss"),
                 "CPU ${fmt(threads.sumOf { it.cpuNs } / 1e6, 1, " ms")} · ${threads.first().thread}",
                 onClick = { nav.inspectTrace(trace.time) })
         }
+        if (limit < linked.size) LinkButton("Mostra altre tracce", { limit += 5 })
     }
     if (user.packages.isNotEmpty()) Panel {
         Subheading("Pacchetti")
         user.packages.forEach { Txt(it, 14, color = c.muted) }
         if (user.version != null) PairLine("Codice versione", user.version.orEmpty())
+    }
+}
+
+@Composable
+private fun UserPeriods(periods: List<Frame>) {
+    val rates = remember(periods) { periods.asReversed().mapNotNull { frame ->
+        frame.rate(frame.consumers.single())?.let { frame to it }
+    } }
+    if (rates.size < 2) return
+    val peak = rates.maxOf { it.second }
+    var limit by rememberSaveable { mutableIntStateOf(5) }
+    Panel {
+        Subheading("Andamento della stima")
+        Txt("mAh per ora a batteria negli intervalli completi, dal più recente. Le condizioni possono variare.", 13, color = c.muted)
+        rates.take(limit).forEach { (frame, rate) ->
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                PairLine(time(frame.range.start, "d MMM · HH:mm"), fmt(rate, 2, " mAh/h"))
+                if (peak > 0) Meter(rate / peak, c.blue)
+                val version = frame.consumers.single().version?.let { " · versione $it" }.orEmpty()
+                Txt("${duration(frame.batteryMs)} a batteria$version", 12, color = c.muted)
+            }
+        }
+        if (limit < rates.size) LinkButton("Mostra altri intervalli", { limit += 8 })
     }
 }
 
@@ -123,6 +163,9 @@ fun Traces(s: Dashboard, initial: Long?) {
         Note("Nessuna traccia", "Importa un file Perfetto binario non compresso fino a 32 MiB con eventi sched_switch. Sonda conserva solo il riepilogo.")
         return
     }
+    if (s.data.traceCount > s.data.traces.size) {
+        Txt("Qui trovi ${s.data.traces.size} tracce su ${s.data.traceCount}. Il periodo scelto in Analisi ha la precedenza. SQLite contiene tutte le tracce salvate.", 13, color = c.muted)
+    }
     if (s.data.traces.size > 1) {
         Options(s.data.traces.map { time(it.captureStartEpochMs ?: it.time, "d MMM · HH:mm:ss") }, s.data.traces.indexOf(active)) {
             selected = s.data.traces[it].time
@@ -141,6 +184,10 @@ fun Traces(s: Dashboard, initial: Long?) {
         PairLine("Durata osservata", if (active.durationNs > 0) fmt(active.durationNs / 1e9, 2, " s") else "—")
         PairLine("Tempo CPU totale", fmt(active.cpuNs / 1e9, 2, " s"))
         PairLine("Core osservati", active.cpuCount.toString())
+        if (!active.incomplete && active.cpuCount > 0 && active.durationNs > 0) {
+            val load = 100.0 * active.cpuNs / active.durationNs / active.cpuCount
+            if (load in 0.0..100.0) PairLine("Utilizzo medio osservato", fmt(load, 1, "%"))
+        }
         PairLine("Cambi di thread", active.switches.toString())
         if (active.minKhz != null) PairLine("Frequenze osservate",
             fmt(active.minKhz?.div(1000.0), 0) + " – " + fmt(active.maxKhz?.div(1000.0), 0, " MHz"))
@@ -160,16 +207,34 @@ fun Traces(s: Dashboard, initial: Long?) {
 private fun ThreadList(trace: TraceSummary) {
     var mode by rememberSaveable { mutableIntStateOf(0) }
     var limit by rememberSaveable(trace.time, mode) { mutableIntStateOf(8) }
-    val shown = trace.threads.sumOf { it.cpuNs }
-    val parts = if (mode == 0) trace.threads.groupBy { it.pid ?: -it.tid }.values.map { group ->
-        val row = group.first()
-        Triple(row.process ?: row.thread, row.pid?.let { "PID $it" } ?: "TID ${row.tid} · PID sconosciuto", group.sumOf { it.cpuNs })
-    }.sortedByDescending { it.third } else trace.threads.map {
-        Triple(it.thread, "TID ${it.tid} · ${it.process ?: "Processo ignoto"}", it.cpuNs)
+    var query by rememberSaveable(trace.time) { mutableStateOf("") }
+    val all = remember(trace, mode) {
+        if (mode == 0) trace.threads.groupBy { it.pid ?: -it.tid }.values.map { group ->
+            val row = group.first()
+            val id = row.pid?.let { "PID $it" } ?: "TID ${row.tid} · PID sconosciuto"
+            Triple(row.process ?: row.thread, id + row.uid?.let { " · UID $it" }.orEmpty(), group.sumOf { it.cpuNs })
+        }.sortedByDescending { it.third } else trace.threads.map {
+            val id = "TID ${it.tid}" + it.pid?.let { pid -> " · PID $pid" }.orEmpty() +
+                it.uid?.let { uid -> " · UID $uid" }.orEmpty()
+            Triple(it.thread, "$id · ${it.process ?: "Processo ignoto"}", it.cpuNs)
+        }
+    }
+    val parts = remember(all, query) {
+        val term = query.trim()
+        if (term.isEmpty()) all else all.filter { it.first.contains(term, true) || it.second.contains(term, true) }
     }
     Panel {
         Choose(listOf("Processi", "Thread"), mode) { mode = it }
-        Txt("Quota del tempo CPU osservato · primi ${trace.threads.size} thread", 13, color = c.muted)
+        Txt("Quota del tempo CPU osservato · ${trace.threads.size} thread", 13, color = c.muted)
+        if (all.size > 6 || query.isNotEmpty()) OutlinedTextField(
+            query, { query = it.take(100); limit = 8 }, Modifier.fillMaxWidth(),
+            placeholder = { Text("Cerca nome, UID, PID o TID") }, singleLine = true,
+            leadingIcon = { Glyph(G.Search, 19, c.muted) },
+            trailingIcon = if (query.isBlank()) null else {
+                { IconButton(onClick = { query = "" }) { Glyph(G.Close, 18, c.muted, "Svuota ricerca") } }
+            },
+        )
+        if (parts.isEmpty()) Txt("Nessuna corrispondenza.", 14, color = c.muted)
         parts.take(limit).forEach { (name, id, ns) ->
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -180,7 +245,8 @@ private fun ThreadList(trace: TraceSummary) {
                 Meter(ns.toDouble() / trace.cpuNs.coerceAtLeast(1))
             }
         }
-        if (shown < trace.cpuNs) PairLine("Altri thread", fmt((trace.cpuNs - shown) / 1e6, 1, " ms"))
+        val unassigned = trace.cpuNs - all.sumOf { it.third }
+        if (unassigned > 0) PairLine("Altri thread", fmt(unassigned / 1e6, 1, " ms"))
         if (limit < parts.size) LinkButton("Mostra altri", { limit += 15 })
     }
 }

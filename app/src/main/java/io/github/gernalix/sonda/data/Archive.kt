@@ -246,26 +246,35 @@ class Archive(private val context: Context, name: String? = "sonda.sqlite") :
         val reports = mutableListOf<Snapshot>()
         var limited = false
         var uidCount = 0
+        var processCount = 0
         db.rawQuery("SELECT * FROM snapshots WHERE $history ORDER BY epoch_ms DESC, origin", null).use { rows ->
             while (rows.moveToNext()) {
-                if (reports.size >= 512 || uidCount >= 100_000) {
+                if (reports.size >= 512 || uidCount >= 100_000 || processCount >= 160_000) {
                     limited = true
                     break
                 }
                 val report = rows.snapshotRow(pool)
                 uidCount += report.consumers.size
+                processCount += report.consumers.sumOf { it.processes.size }
                 reports.add(report)
             }
         }
         val samples = db.list("SELECT * FROM samples WHERE $history ORDER BY epoch_ms DESC LIMIT 10001") { sampleRow() }
-        val traces = db.list("SELECT * FROM traces ORDER BY " +
-            "CASE WHEN capture_start_epoch_ms BETWEEN ${range.start} AND ${range.end} THEN 0 ELSE 1 END, epoch_ms DESC LIMIT 50") {
-            traceRow()
-        }.sortedByDescending { it.time }
+        val traces = mutableListOf<TraceSummary>()
+        var threadCount = 0
+        db.rawQuery("SELECT * FROM traces ORDER BY CASE WHEN capture_start_epoch_ms BETWEEN " +
+            "${range.start} AND ${range.end} THEN 0 ELSE 1 END, epoch_ms DESC LIMIT 51", null).use { rows ->
+            while (rows.moveToNext()) {
+                if (traces.size >= 50 || threadCount >= 40_000) break
+                val trace = rows.traceRow()
+                threadCount += trace.threads.size
+                traces.add(trace)
+            }
+        }
         return ArchiveData(
             samples = samples.take(10000).asReversed(),
             snapshots = reports.asReversed(),
-            traces = traces,
+            traces = traces.sortedByDescending { it.time },
             studies = db.list("SELECT * FROM studies ORDER BY created_epoch_ms DESC") { studyRow() },
             runs = runs,
             sampleCount = scalar("SELECT COUNT(*) FROM samples") ?: 0,

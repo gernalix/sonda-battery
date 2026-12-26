@@ -31,7 +31,7 @@ object BatteryCheckin {
         fun consumer(packages: List<String>) = Consumer(
             uid, packages, null, mah, cpu, awake, alarms, jobs, jobMs,
             mobile, wifi, gps, ble, foreground,
-            processes.entries.sortedByDescending { it.value }.take(40).map { ProcessCpu(it.key, it.value) },
+            processes.entries.sortedByDescending { it.value }.map { ProcessCpu(it.key, it.value) },
             system,
         )
     }

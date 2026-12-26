@@ -120,26 +120,20 @@ class AndroidReader(private val context: Context) {
         return runCatching {
             val events = service<UsageStatsManager>()?.queryEvents(range.start - 6 * HOUR, range.end)
                 ?: return@runCatching emptyList()
-            val active = mutableMapOf<String, Long>()
-            val totals = mutableMapOf<String, Long>()
-            fun close(name: String, at: Long) {
-                val from = active.remove(name) ?: return
-                val ms = at.coerceAtMost(range.end) - from.coerceAtLeast(range.start)
-                if (ms > 0) totals[name] = (totals[name] ?: 0L) + ms
-            }
+            val clock = ForegroundClock(range)
             val e = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(e)
-                val pkg = e.packageName ?: continue
                 when (e.eventType) {
-                    UsageEvents.Event.MOVE_TO_FOREGROUND -> active.putIfAbsent(pkg, e.timeStamp)
-                    UsageEvents.Event.MOVE_TO_BACKGROUND, 23 /* ACTIVITY_STOPPED */ -> close(pkg, e.timeStamp)
-                    UsageEvents.Event.SCREEN_NON_INTERACTIVE, 26 /* DEVICE_SHUTDOWN */ ->
-                        active.keys.toList().forEach { close(it, e.timeStamp) }
+                    UsageEvents.Event.MOVE_TO_FOREGROUND ->
+                        e.packageName?.let { clock.resume(e.timeStamp, it, e.className) }
+                    UsageEvents.Event.MOVE_TO_BACKGROUND, 23 /* ACTIVITY_STOPPED */ ->
+                        e.packageName?.let { clock.pause(e.timeStamp, it, e.className) }
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE, 26 /* DEVICE_SHUTDOWN */, 27 /* DEVICE_STARTUP */ ->
+                        clock.stopAll(e.timeStamp)
                 }
             }
-            active.keys.toList().forEach { close(it, range.end) }
-            totals.map { Foreground(it.key, it.value) }.sortedByDescending { it.activeMs }.take(100)
+            clock.finish()
         }.getOrDefault(emptyList())
     }
 }

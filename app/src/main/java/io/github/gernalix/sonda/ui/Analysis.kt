@@ -215,7 +215,11 @@ private fun UidList(s: Dashboard) {
         if (spanRange != null) {
             Txt(span(spanRange), 14, FontWeight.Medium)
             Txt("${source.label()} · ${duration(summary.duration)} a batteria" +
-                if (whole) " · dal reset delle statistiche" else " · ${summary.frames} intervalli completi", 13, color = c.muted)
+                when {
+                    whole -> " · dal reset delle statistiche"
+                    summary.frames == 1 -> " · 1 intervallo completo"
+                    else -> " · ${summary.frames} intervalli completi"
+                }, 13, color = c.muted)
             if (whole) Txt("Il ciclo usa i totali dell’ultimo report disponibile. Può iniziare prima del periodo selezionato.", 13, color = c.muted)
             if (!s.demo && latest != null && latest.observedEpochMs == null)
                 Txt("Ora del report ricostruita dall’inizio del ciclo Android. Un cambio dell’orologio può spostarla.", 13, color = c.orange)

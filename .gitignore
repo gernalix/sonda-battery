@@ -18,6 +18,8 @@ local.properties
 *.trace
 *.perfetto-trace
 *.pftrace
+sonda*.txt
+*.sqlite3
 *.db*
 *.sqlite*
 *.csv

@@ -200,14 +200,19 @@ fun SondaScreen(model: SondaModel) {
                         else -> page.name
                     }
                     holder.SaveableStateProvider(key) {
+                        val scroll = rememberScrollState()
+                        val scope = rememberCoroutineScope()
                         Column(
-                            Modifier.widthIn(max = 680.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                            Modifier.widthIn(max = 680.dp).fillMaxWidth().verticalScroll(scroll)
                                 .padding(start = 18.dp, end = 18.dp, top = 7.dp, bottom = 30.dp),
                             verticalArrangement = Arrangement.spacedBy(15.dp),
                         ) {
                             when (page) {
                                 Page.HOME -> Home(state)
-                                Page.USAGE -> Analysis(state, analysisSection) { analysisSection = it }
+                                Page.USAGE -> Analysis(state, analysisSection) {
+                                    analysisSection = it
+                                    scope.launch { scroll.scrollTo(0) }
+                                }
                                 Page.LAB -> Laboratory(state)
                                 Page.SOURCES -> Sources(state)
                                 Page.GUIDE -> Guide()

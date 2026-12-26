@@ -82,7 +82,7 @@ private fun List<Consumer>.combine(): Consumer {
         foregroundMs = sum { it.foregroundMs },
         processes = flatMap { it.processes }.groupBy { it.name }
             .map { (name, parts) -> ProcessCpu(name, parts.sumOf { it.cpuMs }) }
-            .sortedByDescending { it.cpuMs }.take(40)
+            .sortedByDescending { it.cpuMs }
     )
 }
 

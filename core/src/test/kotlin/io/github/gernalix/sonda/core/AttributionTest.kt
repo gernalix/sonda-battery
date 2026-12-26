@@ -135,4 +135,10 @@ class AttributionTest {
             }
         }
     }
+
+    @Test fun keepsEveryProcessInTheReportForSqlite() {
+        val extras = (1..80).joinToString("\n") { "9,10101,l,pr,worker$it,100,200,0,1" }
+        val snapshot = BatteryCheckin.read("$report\n$extras".reader())
+        assertEquals(81, snapshot.consumers.single().processes.size)
+    }
 }

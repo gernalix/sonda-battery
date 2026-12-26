@@ -321,7 +321,7 @@ object Perfetto {
         }
 
         fun finish(at: Long, origin: Origin): TraceSummary {
-            val threads = consumed.entries.sortedByDescending { it.value }.take(100).map { (tid, ns) ->
+            val threads = consumed.entries.sortedByDescending { it.value }.map { (tid, ns) ->
                 val pid = groups[tid] ?: tid.takeIf { processes.containsKey(it) }
                 val process = processes[pid]
                 ThreadCpu(tid, pid, process?.name?.ifBlank { null }, names[tid] ?: "TID $tid", ns, process?.uid)
