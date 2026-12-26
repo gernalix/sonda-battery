@@ -54,6 +54,7 @@ fun intervals(snapshots: List<Snapshot>): List<Frame> =
 private fun List<Consumer>.combine(): Consumer {
     fun sum(f: (Consumer) -> Long?) = mapNotNull(f).takeIf { it.isNotEmpty() }?.sum()
     return last().copy(
+        version = last().version.takeIf { version -> all { it.version == version } },
         mah = mapNotNull { it.mah }.takeIf { it.isNotEmpty() }?.sum(),
         cpuMs = sum { it.cpuMs },
         awakeMs = sum { it.awakeMs },
@@ -78,8 +79,8 @@ data class Ranking(
     val range: TimeRange?,
     val origin: Origin?,
     val cumulative: Boolean,
-    val changes: Map<Int, Comparison>,
-    val estimatedMs: Map<Int, Long>,
+    val changes: Map<Identity, Comparison>,
+    val estimatedMs: Map<Identity, Long>,
 )
 
 /**
@@ -90,12 +91,16 @@ fun rank(history: List<Frame>, range: TimeRange, cycle: Snapshot? = null, origin
     val source = cycle?.origin ?: origin ?: history.lastOrNull { it.range in range }?.origin
     val eligible = history.filter { it.origin == source && it.range.end <= range.end }
     val frames = if (cycle != null) listOf(cycle.cycle()) else eligible.filter { it.range in range }
-    val times = mutableMapOf<Int, Long>()
-    val rows = frames.flatMap { frame ->
-        frame.consumers.onEach {
-            if (it.mah != null) times[it.uid] = (times[it.uid] ?: 0L) + frame.batteryMs
+    val times = mutableMapOf<Identity, Long>()
+    val groups = mutableMapOf<Identity, MutableList<Consumer>>()
+    for (frame in frames) {
+        for (row in frame.consumers) {
+            val id = row.identity
+            groups.getOrPut(id) { mutableListOf() }.add(row)
+            if (row.mah != null) times[id] = (times[id] ?: 0L) + frame.batteryMs
         }
-    }.groupBy { it.uid to it.packages }.values.map { it.combine() }
+    }
+    val rows = groups.values.map { if (it.size == 1) it.single() else it.combine() }
         .filter { (it.mah ?: 0.0) > 0 || (it.cpuMs ?: 0) > 0 || (it.awakeMs ?: 0) > 0 ||
             (it.jobs ?: 0) > 0 || (it.alarms ?: 0) > 0 || (it.foregroundMs ?: 0) > 0 ||
             (it.gpsMs ?: 0) > 0 || (it.bluetoothMs ?: 0) > 0 ||
@@ -121,16 +126,16 @@ private data class Observation(val frame: Frame, val row: Consumer, val rate: Do
 }
 
 /** Robust baseline against the preceding 30 days, stratified by observed usage and environment. */
-fun regressions(history: List<Frame>, after: Long): Map<Int, Comparison> {
-    val tracks = mutableMapOf<Int, MutableList<Observation>>()
+fun regressions(history: List<Frame>, after: Long): Map<Identity, Comparison> {
+    val tracks = mutableMapOf<Identity, MutableList<Observation>>()
     for (frame in history.sortedBy { it.range.end }) {
         if (frame.cumulative || frame.batteryMs < 15 * MINUTE || frame.batteryMs < frame.range.length * .9) continue
         for (row in frame.consumers) {
             val rate = frame.rate(row) ?: continue
-            tracks.getOrPut(row.uid) { mutableListOf() }.add(Observation(frame, row, rate))
+            tracks.getOrPut(row.identity) { mutableListOf() }.add(Observation(frame, row, rate))
         }
     }
-    val result = mutableMapOf<Int, Comparison>()
+    val result = mutableMapOf<Identity, Comparison>()
     for ((uid, data) in tracks) {
         val current = data.lastOrNull { it.frame.range.start >= after } ?: continue
         val older = data.filter {

@@ -3,6 +3,8 @@ package io.github.gernalix.sonda.data
 import android.content.Context
 import android.net.Uri
 import io.github.gernalix.sonda.core.*
+import io.github.gernalix.sonda.Window
+import io.github.gernalix.sonda.analyze
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -79,9 +81,18 @@ class Repository(private val context: Context) {
         }
     }
 
-    suspend fun export(uri: Uri, csv: Boolean) = mutex.withLock {
-        val stream = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
-        stream.bufferedWriter().use { archive.export(it, csv) }
+    suspend fun export(uri: Uri, window: Window) = mutex.withLock {
+        val now = instant()
+        val range = window.range(now.time)
+        val data = archive.load(range)
+        val access = reader.usageAllowed()
+        val foreground = if (access) reader.foreground(range) else emptyList()
+        val names = data.snapshots.takeLast(4).flatMap { item -> item.consumers.flatMap { it.packages } }
+        val labels = reader.labels((names + foreground.map { it.packageName }).toSet())
+        val report = analyze(now, window, range, preferences(), data, foreground, labels, access, diagnostics.status(), false)
+        SQLiteExport.write(context, archive, report) {
+            context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+        }
     }
 
     suspend fun newStudy(title: String, a: String, b: String, minutes: Int): Long = mutex.withLock {
@@ -178,7 +189,8 @@ class Repository(private val context: Context) {
         }
         if (finished) restoreSchedule(finishJob)
         if (!finishJob && settings.recording && settings.uidEnabled && run == null &&
-            point.time - (archive.lastLocalSnapshot() ?: 0L) >= 3 * HOUR) {
+            point.time - maxOf(prefs.getLong("uidAttemptEpochMs", 0L), archive.lastLocalSnapshot() ?: 0L) >= 3 * HOUR) {
+            prefs.edit().putLong("uidAttemptEpochMs", point.time).apply()
             val failed = try {
                 archive.save(reader.enrich(diagnostics.battery(), point))
                 false

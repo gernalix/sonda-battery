@@ -42,11 +42,12 @@ class Controls(
     val model: SondaModel,
     val go: (Page) -> Unit,
     val detail: (Consumer, Ranking) -> Unit,
+    val inspectTrace: (Long) -> Unit,
     val preview: (Boolean) -> Unit,
     val usageSettings: () -> Unit,
     val requestBridge: () -> Unit,
     val pick: (Boolean) -> Unit,
-    val export: (Boolean) -> Unit,
+    val export: () -> Unit,
 )
 private val LocalControls = staticCompositionLocalOf<Controls> { error("Controlli mancanti") }
 val actions: Controls @Composable get() = LocalControls.current
@@ -68,11 +69,14 @@ fun SondaScreen(model: SondaModel) {
     var tab by rememberSaveable { mutableStateOf(Page.HOME) }
     var secondary by rememberSaveable { mutableStateOf<Page?>(null) }
     var focused by rememberSaveable { mutableStateOf(-1) }
+    var focusedPackages by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var focusedTrace by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedOrigin by rememberSaveable { mutableStateOf<Origin?>(null) }
     var cumulative by rememberSaveable { mutableStateOf(false) }
     val page = secondary ?: tab
     val holder = rememberSaveableStateHolder()
     fun go(target: Page) {
+        if (target == Page.TRACES) focusedTrace = null
         if (target in pages) {
             tab = target
             secondary = null
@@ -86,23 +90,22 @@ fun SondaScreen(model: SondaModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importFile(uri, traceFile)
     }
-    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
-        if (it != null) model.export(it, true)
-    }
-    val json = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
-        if (it != null) model.export(it, false)
+    val database = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.sqlite3")) {
+        if (it != null) model.export(it)
     }
     val control = Controls(
         model, ::go,
         detail = { user, summary ->
             focused = user.uid
+            focusedPackages = ArrayList(user.packages)
             selectedOrigin = summary.origin
             cumulative = summary.cumulative
             go(Page.DETAIL)
         },
+        inspectTrace = { timestamp -> go(Page.TRACES); focusedTrace = timestamp },
         preview = { demo ->
             pages.forEach { holder.removeState(it.name) }
-            go(Page.HOME)
+            go(if (demo && tab in listOf(Page.USAGE, Page.LAB)) tab else Page.HOME)
             model.demo(demo)
         },
         usageSettings = {
@@ -119,10 +122,9 @@ fun SondaScreen(model: SondaModel) {
             traceFile = trace
             runCatching { pick.launch(arrayOf("*/*")) }.onFailure { model.message("Selettore di file non disponibile.") }
         },
-        export = { readingsOnly ->
+        export = {
             runCatching {
-                val name = "sonda-${System.currentTimeMillis()}"
-                if (readingsOnly) csv.launch("$name.csv") else json.launch("$name.json")
+                database.launch("sonda-${System.currentTimeMillis()}.sqlite")
             }.onFailure { model.message("Impossibile aprire il selettore di destinazione.") }
         },
     )
@@ -196,10 +198,10 @@ fun SondaScreen(model: SondaModel) {
                                 Page.LAB -> Laboratory(state)
                                 Page.SOURCES -> Sources(state)
                                 Page.GUIDE -> Guide()
-                                Page.TRACES -> Traces(state)
+                                Page.TRACES -> Traces(state, focusedTrace)
                                 Page.DETAIL -> {
                                     val ranking = (if (cumulative) state.cycles else state.rankings)[selectedOrigin]
-                                    val user = ranking?.rows?.find { it.uid == focused }
+                                    val user = ranking?.rows?.find { it.uid == focused && it.packages == focusedPackages }
                                     if (user != null) UserDetail(state, ranking, user)
                                     else Note("Dati aggiornati", "Torna alla classifica per selezionare un UID disponibile.")
                                 }

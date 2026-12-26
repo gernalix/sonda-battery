@@ -76,10 +76,10 @@ fun Home(s: Dashboard) {
         }
     }
     val rank = s.bestRank ?: s.lastCycle
-    val regression = rank?.rows?.filter { rank.changes[it.uid]?.unusual == true }
-        ?.maxByOrNull { rank.changes.getValue(it.uid).difference }
+    val regression = rank?.rows?.filter { rank.changes[it.identity]?.unusual == true }
+        ?.maxByOrNull { rank.changes.getValue(it.identity).difference }
     if (regression != null) {
-        val delta = rank.changes.getValue(regression.uid)
+        val delta = rank.changes.getValue(regression.identity)
         Panel(background = c.amber, action = { nav.detail(regression, rank) }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Glyph(G.Alert, 20, c.orange)
@@ -180,7 +180,7 @@ fun ConsumerRow(s: Dashboard, summary: Ranking, user: Consumer, index: Int) {
     val nav = actions
     val name = s.label(user)
     val peak = summary.rows.firstNotNullOfOrNull { it.mah } ?: 0.0
-    val unusual = summary.changes[user.uid]?.unusual == true
+    val unusual = summary.changes[user.identity]?.unusual == true
     val color = if (unusual) c.orange else if (index % 2 == 0) c.brand else c.blue
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(10.dp))
         .clickable(role = Role.Button) { nav.detail(user, summary) }.padding(vertical = 5.dp),

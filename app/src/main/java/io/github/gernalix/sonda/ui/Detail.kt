@@ -14,8 +14,8 @@ import io.github.gernalix.sonda.data.BridgeState
 @Composable
 fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
     val nav = actions
-    val change = ranking.changes[user.uid]
-    val covered = ranking.estimatedMs[user.uid] ?: 0L
+    val change = ranking.changes[user.identity]
+    val covered = ranking.estimatedMs[user.identity] ?: 0L
     val rate = if (covered >= MINUTE) user.mah?.times(HOUR)?.div(covered) else null
     Heading(s.label(user), "UID ${user.uid}" + if (user.system) " · sistema" else "")
     if (user.packages.size > 1) Note("UID condiviso",
@@ -76,6 +76,24 @@ fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
         user.processes.forEach { p -> PairLine(p.name, duration(p.cpuMs)) }
         Primary("Apri tracce CPU", G.Cpu, subtle = true) { nav.go(Page.TRACES) }
     }
+    val selectedRange = ranking.range
+    val linked = s.data.traces.mapNotNull { trace ->
+        val whenCaptured = trace.capturedRange ?: return@mapNotNull null
+        if (selectedRange == null || whenCaptured !in selectedRange || trace.origin != ranking.origin)
+            return@mapNotNull null
+        val threads = trace.threads.filter { it.uid == user.uid }
+        if (threads.isEmpty()) return@mapNotNull null
+        trace to threads
+    }
+    if (linked.isNotEmpty()) Panel {
+        Subheading("Thread nelle tracce")
+        Txt("Solo tracce della stessa fonte comprese nel periodo. La CPU osservata è un indizio, non una quota dei mAh.", 13, color = c.muted)
+        linked.take(4).forEach { (trace, threads) ->
+            ActionLine(G.Cpu, time(trace.captureStartEpochMs!!, "d MMM · HH:mm:ss"),
+                "CPU ${fmt(threads.sumOf { it.cpuNs } / 1e6, 1, " ms")} · ${threads.first().thread}",
+                onClick = { nav.inspectTrace(trace.time) })
+        }
+    }
     if (user.packages.isNotEmpty()) Panel {
         Subheading("Pacchetti")
         user.packages.forEach { Txt(it, 14, color = c.muted) }
@@ -84,9 +102,9 @@ fun UserDetail(s: Dashboard, ranking: Ranking, user: Consumer) {
 }
 
 @Composable
-fun Traces(s: Dashboard) {
+fun Traces(s: Dashboard, initial: Long?) {
     val nav = actions
-    var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selected by rememberSaveable(initial) { mutableStateOf(initial) }
     val active = s.data.traces.firstOrNull { it.time == selected } ?: s.data.traces.firstOrNull()
     if (!s.demo) Panel {
         ActionLine(G.Cpu, "Cattura di 10 secondi", "Registra scheduling, frequenze e contatori hardware disponibili. Usa Perfetto solo quando serve.")
@@ -106,13 +124,20 @@ fun Traces(s: Dashboard) {
         return
     }
     if (s.data.traces.size > 1) {
-        Options(s.data.traces.map { time(it.time, "d MMM · HH:mm:ss") }, s.data.traces.indexOf(active)) {
+        Options(s.data.traces.map { time(it.captureStartEpochMs ?: it.time, "d MMM · HH:mm:ss") }, s.data.traces.indexOf(active)) {
             selected = s.data.traces[it].time
         }
     }
     Panel {
-        Subheading("${active.origin.label()} · ${time(active.time, "d MMM HH:mm")}")
-        if (active.origin == Origin.ADB) Txt("Data di importazione del file.", 13, color = c.muted)
+        Subheading(active.origin.label())
+        val coverage = active.capturedRange
+        if (coverage != null) {
+            PairLine("Inizio", time(coverage.start, "d MMM · HH:mm:ss.SSS"))
+            PairLine("Fine", time(coverage.end, "d MMM · HH:mm:ss.SSS"))
+        } else {
+            PairLine(if (active.origin == Origin.ADB) "Importazione" else "Richiesta", time(active.time, "d MMM · HH:mm:ss"))
+            Txt("Orario esatto della traccia non ricostruibile.", 13, color = c.muted)
+        }
         PairLine("Durata osservata", if (active.durationNs > 0) fmt(active.durationNs / 1e9, 2, " s") else "—")
         PairLine("Tempo CPU totale", fmt(active.cpuNs / 1e9, 2, " s"))
         PairLine("Core osservati", active.cpuCount.toString())

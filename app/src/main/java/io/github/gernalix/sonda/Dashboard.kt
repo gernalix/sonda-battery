@@ -51,7 +51,7 @@ fun analyze(
         available.mapValues { rank(history, range, origin = it.key) },
         available.mapValues { rank(history, range, it.value.last()) },
         foreground, labels, permission, bridge,
-        data.studies.associate { it.id to studyReport(it, data.runs, data.samples) }, demo,
+        data.studies.associate { it.id to studyReport(it, data.runs, data.studySamples) }, demo,
     )
 }
 
@@ -180,9 +180,9 @@ class SondaModel(application: Application) : AndroidViewModel(application) {
         if (trace) "Traccia importata. Apri Tracce CPU per esaminarla."
         else "Report importato. Apri Analisi per vedere il ciclo."
     }
-    fun export(uri: Uri, csv: Boolean) = real("Esporto lo storico") {
-        repo.export(uri, csv)
-        "Esportazione completata."
+    fun export(uri: Uri) = real("Creo il database SQLite") {
+        repo.export(uri, window)
+        "Archivio SQLite esportato."
     }
     fun addStudy(title: String, a: String, b: String, minutes: Int) = real("Creo la prova") {
         repo.newStudy(title, a, b, minutes)

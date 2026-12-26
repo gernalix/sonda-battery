@@ -45,6 +45,6 @@ class FlowTest {
         tap("Fonti")
         waitFor("Archivio locale")
         ui.onNodeWithText("Archivio locale").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Esporta letture CSV").assertIsNotEnabled()
+        ui.onNodeWithText("Esporta tutto in SQLite").assertIsNotEnabled()
     }
 }

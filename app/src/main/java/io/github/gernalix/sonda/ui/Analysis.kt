@@ -42,6 +42,8 @@ fun Analysis(s: Dashboard) {
         if (s.window.fixed != null) LinkButton("Cambia", { calendar = true })
     }
     Choose(listOf("Consumi", "Cronologia", "Uso app"), view) { view = it }
+    if (s.data.limitedHistory) Note("Analisi parziale",
+        "Questa vista usa le letture più recenti. Riduci il periodo o esporta tutto in SQLite per consultare lo storico completo.", true)
     when (view) {
         0 -> UidList(s)
         1 -> History(s)
@@ -130,6 +132,15 @@ private fun History(s: Dashboard) {
         if (s.anomaly != null) ComparisonCard(s.anomaly)
         else Note("Confronto con lo storico", "Per stimare il consumo abituale servono almeno cinque intervalli precedenti di 15 minuti o più in condizioni simili.", icon = G.Trends)
     }
+    val traces = s.data.traces.filter { trace -> trace.capturedRange?.let { it in s.range } == true }
+    if (traces.isNotEmpty()) Panel {
+        Subheading("Tracce nel periodo")
+        traces.forEach { trace ->
+            ActionLine(G.Cpu, time(trace.captureStartEpochMs!!, "d MMM · HH:mm:ss"),
+                "${trace.origin.label()} · ${fmt(trace.durationNs / 1e9, 1, " s")} · ${trace.switches} cambi di thread",
+                onClick = { nav.inspectTrace(trace.time) })
+        }
+    }
 }
 
 @Composable
@@ -170,12 +181,12 @@ private fun UidList(s: Dashboard) {
         }
     }
     if (!whole && summary.changes.values.any { it.unusual }) {
-        val flagged = counts.filter { summary.changes[it.uid]?.unusual == true }
-            .sortedByDescending { summary.changes[it.uid]?.difference }
+        val flagged = counts.filter { summary.changes[it.identity]?.unusual == true }
+            .sortedByDescending { summary.changes[it.identity]?.difference }
         if (flagged.isNotEmpty()) Panel(background = c.amber) {
             Txt("Aumenti da verificare", 17, FontWeight.Bold, c.orange)
             flagged.take(5).forEach { user ->
-                val delta = summary.changes.getValue(user.uid)
+                val delta = summary.changes.getValue(user.identity)
                 ActionLine(G.Trends, s.label(user), "${signed(delta.difference, 1, " mAh/h")} · ${delta.count} confronti",
                     onClick = { nav.detail(user, summary) })
             }

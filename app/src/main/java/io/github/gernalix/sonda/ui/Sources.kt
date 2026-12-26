@@ -43,9 +43,9 @@ fun Sources(s: Dashboard) {
         "clear" -> Confirm("Eliminare i dati locali?",
             "Sonda fermerà il monitoraggio e cancellerà letture, report, tracce, prove e impostazioni. I file già esportati restano nelle destinazioni scelte. Questa azione è definitiva.",
             "Elimina tutto", { dialog = "" }) { vm.clear() }
-        "json" -> Confirm("Esportare lo storico completo?",
-            "Il file JSON può contenere nomi di app, processi, etichette delle prove e orari di utilizzo. Scegli una destinazione privata.",
-            "Scegli destinazione", { dialog = "" }, false) { nav.export(false) }
+        "sqlite" -> Confirm("Esportare lo storico completo?",
+            "Il database SQLite contiene tutte le letture, le prove e i report. Include anche l’analisi del periodo scelto e, se autorizzati, i tempi di utilizzo. Il file è in chiaro e può contenere nomi di app e processi. Scegli una destinazione privata.",
+            "Scegli destinazione", { dialog = "" }, false, nav.export)
         "uid" -> Confirm("Raccolta periodica per UID",
             "Sonda userà Shizuku al massimo una volta ogni tre ore mentre il monitor è attivo. I report contengono nomi di app e processi. Le sessioni A/B sospendono questa raccolta.",
             "Attiva", { dialog = "" }, false) { vm.configure(p.copy(uidEnabled = true, uidFailed = false)) }
@@ -132,9 +132,9 @@ fun Sources(s: Dashboard) {
         PairLine("Prove A/B", s.data.studies.size.toString())
         s.data.firstTime?.let { PairLine("Primo dato", time(it, "d MMM yyyy · HH:mm")) }
         Line()
-        Txt("Le letture restano nel database privato dell’app fino alla cancellazione. Tutti gli orari esportati sono Unix epoch in millisecondi.", 14, color = c.muted)
-        Primary("Esporta letture CSV", G.Export, enabled = s.data.sampleCount > 0, subtle = true) { nav.export(true) }
-        Primary("Esporta storico JSON", G.Export, subtle = true) { dialog = "json" }
+        Txt("Il file SQLite contiene tutto lo storico, anche fuori dal periodo selezionato. Gli orari sono salvati come Unix epoch in millisecondi.", 14, color = c.muted)
+        Primary("Esporta tutto in SQLite", G.Export, enabled = s.data.hasData || s.foreground.isNotEmpty(),
+            subtle = true) { dialog = "sqlite" }
         LinkButton("Elimina tutti i dati locali", { dialog = "clear" }, c.error)
     }
     Panel {

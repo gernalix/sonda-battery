@@ -49,6 +49,20 @@ class PerfettoTest {
         assertEquals(700L, s.threads.first().cpuNs)
         assertEquals("render", s.threads.first().thread)
         assertEquals(3L, s.switches)
+        assertNull(s.capturedRange)
+    }
+
+    @Test fun alignsKernelNanosecondsToEpochMillisecondsWithoutGuessingOnClockChanges() {
+        fun clock(epoch: Long) = packet(6,
+            field(1, num(1, 1) + num(2, epoch * 1_000_000L)) +
+                field(1, num(1, 6) + num(2, 1_000_000_000L)))
+        val events = packet(1, event(1_123_456_789L, 0, 34) + event(1_238_123_000L, 34, 0))
+        val trace = parse(events + clock(EPOCH))
+        assertEquals(EPOCH + 123, trace.captureStartEpochMs)
+        assertEquals(EPOCH + 238, trace.captureEndEpochMs)
+        assertEquals(114_666_211L, trace.durationNs)
+        assertNull(parse(clock(EPOCH) + events + clock(EPOCH + MINUTE)).capturedRange)
+        assertNull(parse(clock(EPOCH) + events + packet(1, num(5, 2))).capturedRange)
     }
 
     @Test fun marksLossAndNeverBridgesMissingSwitches() {

@@ -64,6 +64,7 @@ object Perfetto {
                 when (id) {
                     1 -> state.bundle(value.message())
                     2 -> state.tree(value.message())
+                    6 -> state.clock(value.message())
                     40 -> state.power(value.message())
                     50, 133 -> error("Usa una traccia Perfetto non compressa.")
                 }
@@ -138,6 +139,41 @@ object Perfetto {
         private var last = 0L
         private var switches = 0L
         private var incomplete = false
+        private var wallOffsetNs: Long? = null
+        private var reliableClock = true
+
+        /** Align kernel boot time to wall time only when a paired Perfetto ClockSnapshot exists. */
+        fun clock(data: Wire) {
+            var real: Long? = null
+            var boot: Long? = null
+            data.fields { id, v ->
+                if (id == 1) {
+                    var type = 0
+                    var stamp = 0L
+                    var multiplier = 1L
+                    var relative = false
+                    v.message().fields { key, item ->
+                        when (key) {
+                            1 -> type = item.number.toInt()
+                            2 -> stamp = item.number
+                            3 -> relative = item.number != 0L
+                            4 -> multiplier = item.number
+                        }
+                    }
+                    if (!relative && multiplier > 0 && stamp in 1..Long.MAX_VALUE / multiplier) {
+                        if (type == 1) real = stamp * multiplier
+                        if (type == 6) boot = stamp * multiplier
+                    }
+                }
+            }
+            val utc = real ?: return
+            val uptime = boot ?: return
+            if (utc / 1_000_000 !in 946684800000L..4102444800000L || uptime > utc) return
+            val offset = utc - uptime
+            val existing = wallOffsetNs
+            if (existing != null && kotlin.math.abs(existing - offset) > 1_000_000_000L) reliableClock = false
+            if (existing == null) wallOffsetNs = offset
+        }
 
         fun tree(data: Wire) {
             data.fields { id, field ->
@@ -172,6 +208,7 @@ object Perfetto {
             Wire(data.bytes, data.pos, data.end).fields { id, v ->
                 if (id == 1) cpu = v.number.toInt()
                 if ((id == 3 && v.number != 0L) || id == 8) lost = true
+                if (id == 5 && v.number != 0L) reliableClock = false
             }
             require(cpu in 0..255)
             if (lost) {
@@ -296,10 +333,12 @@ object Perfetto {
             require(threads.isNotEmpty() || rails.isNotEmpty()) {
                 "Nessun intervallo CPU o contatore energetico leggibile. Abilita sched_switch."
             }
+            val offset = wallOffsetNs?.takeIf { reliableClock && first < last && it <= Long.MAX_VALUE - last }
             return TraceSummary(
                 at, origin, if (first < last) last - first else 0, threads,
                 min.takeIf { max > 0 }, max.takeIf { it > 0 }, rails, incomplete,
                 consumed.values.sum(), switches, holders.size,
+                offset?.let { (first + it) / 1_000_000 }, offset?.let { (last + it) / 1_000_000 },
             )
         }
     }

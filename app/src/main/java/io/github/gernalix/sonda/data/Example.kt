@@ -63,12 +63,13 @@ object Example {
                 ThreadCpu(810, 810, "system_server", "system_server", 432_000_000L, 1000),
             ), 574000, 2850000, listOf(Rail("CPU", 4580000), Rail("DISPLAY", 1780000),
                 Rail("WIFI", 980000)), false, 6_096_000_000L, 5883, 8,
+            now - 12 * MINUTE, now - 12 * MINUTE + 10000,
         )
         val study = Study(now - 7 * DAY, "Sincronizzazione note", "Ogni 5 minuti", "Solo manuale", 60)
         val runs = (0..7).map { i ->
             val arm = if (i % 4 in listOf(0, 3)) Variant.A else Variant.B
             val delta = listOf(96, 63, 67, 94, 103, 65, 69, 98)[i]
-            val start = samples[90].copy(time = now - (12 - i) * 4 * HOUR, elapsed = (10 + i * 4) * HOUR,
+            val start = samples[90].copy(time = now - (16 - i) * 4 * HOUR, elapsed = (10 + i * 4) * HOUR,
                 uptime = (2 + i) * HOUR, chargeUah = 3800000, level = 85)
             Run(study.id, arm, start, start.copy(time = start.time + HOUR, elapsed = start.elapsed + HOUR,
                 uptime = start.uptime + 10 * MINUTE, level = 85 - if (arm == Variant.A) 2 else 1,

@@ -61,7 +61,7 @@ class AttributionTest {
     @Test fun detectsVersionRegressionOnlyWhenContextIsStable() {
         val series = (0..6).map { stats(it, it * 5.0) } + stats(7, 37.0, "2.0") + stats(8, 58.0, "2.0")
         val changes = regressions(intervals(series), EPOCH)
-        val c = changes.getValue(10101)
+        val c = changes.getValue(Identity(10101, listOf("org.example.app")))
         assertEquals(ChangeKind.APP_UPDATE, c.kind)
         assertTrue(c.unusual)
         assertEquals("1.0", c.before)
@@ -76,8 +76,19 @@ class AttributionTest {
         val earlier = (0..6).map { stats(it, it * 5.0) }
         val newer = listOf(stats(7, 37.0), stats(8, 58.0)).map { it.copy(os = "17") }
         val changes = regressions(intervals(earlier + newer), EPOCH)
-        assertEquals(ChangeKind.OS_UPDATE, changes.getValue(10101).kind)
+        assertEquals(ChangeKind.OS_UPDATE, changes.getValue(Identity(10101, listOf("org.example.app"))).kind)
         val two = newer.map { s -> s.copy(consumers = s.consumers.map { it.copy(version = "3.0") }) }
         assertTrue(regressions(intervals(earlier + two), EPOCH).isEmpty())
+    }
+
+    @Test fun reusingUidDoesNotTransferHistoryOrTimeCoverage() {
+        val first = between(stats(0, 0.0), stats(1, 3.0))!!
+        val other = first.consumers.single().copy(packages = listOf("org.example.new"), mah = 12.0)
+        val next = first.copy(range = TimeRange(EPOCH + HOUR, EPOCH + 2 * HOUR), consumers = listOf(other))
+        val result = rank(listOf(first, next), TimeRange(EPOCH, EPOCH + 2 * HOUR))
+        assertEquals(2, result.rows.size)
+        assertEquals(HOUR, result.estimatedMs[other.identity])
+        assertEquals(HOUR, result.estimatedMs[first.consumers.first().identity])
+        assertEquals(12.0, result.rows.first().mah!!, .001)
     }
 }

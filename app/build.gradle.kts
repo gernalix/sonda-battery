@@ -28,13 +28,19 @@ android {
     testOptions {
         animationsDisabled = true
     }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
 }
 
 kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(project(":core"))
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     val bom = platform("androidx.compose:compose-bom:2025.05.01")
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.10.1")
