@@ -72,6 +72,15 @@ class ArchiveTest {
                 assertEquals("84", db.scalar("SELECT count(*) FROM uid_stats"))
                 assertEquals("84", db.scalar("SELECT count(*) FROM uid_packages"))
                 assertEquals("168", db.scalar("SELECT count(*) FROM uid_processes"))
+                assertEquals("72", db.scalar("SELECT count(*) FROM uid_intervals"))
+                assertEquals("144", db.scalar("SELECT count(*) FROM uid_process_intervals"))
+                assertEquals("113", db.scalar("SELECT count(*) FROM discharge_intervals"))
+                db.rawQuery("SELECT sum(estimated_mah) FROM uid_intervals WHERE uid=10102", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(127.0, it.getDouble(0), 0.000001)
+                }
+                assertEquals("0", db.scalar(
+                    "SELECT count(*) FROM uid_intervals WHERE origin='ADB'"))
                 assertEquals("org.example.notes", db.scalar("SELECT packages FROM uid_history_named WHERE uid=10102 LIMIT 1"))
                 assertEquals("4", db.scalar("SELECT count(*) FROM trace_threads"))
                 assertEquals("3", db.scalar("SELECT count(*) FROM trace_rails"))
@@ -166,6 +175,73 @@ class ArchiveTest {
             assertEquals(a.start.time, store.lastSample())
             store.cancelActive()
             assertNull(store.active())
+        }
+    }
+
+    @Test fun sqlIntervalsFollowTheSameExclusionsAndDifferencesAsTheEngine() {
+        val data = Example.create(epoch)
+        Archive(context, null).use { store ->
+            val db = store.writableDatabase
+            db.schema(context, "report.sql")
+            fun reader(n: Int) = data.samples.first().copy(
+                time = epoch + n * HOUR, elapsed = n * HOUR, uptime = n * HOUR / 2,
+                boot = 1, level = 90 - n, chargeUah = 3_900_000L - n * 100_000L, plugged = false)
+            val samples = listOf(reader(0), reader(1), reader(2).copy(plugged = true),
+                reader(3), reader(4).copy(plugged = null), reader(5),
+                reader(6).copy(level = 95), reader(7).copy(boot = 2),
+                reader(8).copy(boot = 2, time = epoch + 8 * HOUR + 2 * MINUTE),
+                reader(9).copy(boot = 2), reader(13).copy(boot = 2, chargeUah = null),
+                reader(14).copy(boot = 2))
+            samples.forEach { store.save(it) }
+            val segments = samples.zipWithNext(::segment)
+            db.rawQuery("SELECT * FROM discharge_intervals ORDER BY start_epoch_ms", null).use { rows ->
+                assertEquals(segments.size, rows.count)
+                for (s in segments) {
+                    assertTrue(rows.moveToNext())
+                    assertEquals(s.first.time, rows.getLong(0))
+                    assertEquals(s.last.time, rows.getLong(1))
+                    assertEquals(s.duration, rows.getLong(2))
+                    assertEquals(s.gap?.name, if (rows.isNull(3)) null else rows.getString(3))
+                    assertEquals(s.mah, if (rows.isNull(4)) null else rows.getDouble(4))
+                    assertEquals(s.points, if (rows.isNull(5)) null else rows.getInt(5))
+                    assertEquals(s.sleepMs, if (rows.isNull(6)) null else rows.getLong(6))
+                }
+            }
+
+            val originals = data.snapshots.take(8)
+            // A missing UID must break a sequence. Also exercise UID reuse, a reset and clock drift.
+            val history = originals.mapIndexed { i, item ->
+                val old = item.consumers.first()
+                val row = when (i) {
+                    2 -> old.copy(mah = 0.1)
+                    3 -> old.copy(uid = 10999)
+                    5 -> old.copy(packages = listOf("org.example.replaced"))
+                    else -> old
+                }
+                item.copy(consumers = listOf(row),
+                    observedEpochMs = item.time + if (i == 7) 2 * MINUTE else 0L)
+            } + originals.take(3).mapIndexed { i, item ->
+                item.copy(origin = Origin.ADB, cycleStart = item.cycleStart + if (i == 2) 1L else 0L)
+            }
+            history.forEach { assertTrue(store.save(it)) }
+            val frames = intervals(history)
+            assertEquals(frames.sumOf { it.consumers.size }.toString(), db.scalar("SELECT count(*) FROM uid_intervals"))
+            for (frame in frames) for (user in frame.consumers) {
+                val where = "WHERE origin=? AND uid=? AND start_epoch_ms=? AND end_epoch_ms=?"
+                val args = arrayOf(frame.origin.name, user.uid.toString(), frame.range.start.toString(), frame.range.end.toString())
+                db.rawQuery("SELECT estimated_mah, cpu_ms, battery_ms FROM uid_intervals $where", args).use { rows ->
+                    assertEquals(1, rows.count)
+                    assertTrue(rows.moveToFirst())
+                    assertEquals(user.mah, if (rows.isNull(0)) null else rows.getDouble(0))
+                    assertEquals(user.cpuMs, if (rows.isNull(1)) null else rows.getLong(1))
+                    assertEquals(frame.batteryMs, rows.getLong(2))
+                }
+                db.rawQuery("SELECT process_name, cpu_ms FROM uid_process_intervals $where", args).use { rows ->
+                    val actual = mutableListOf<ProcessCpu>()
+                    while (rows.moveToNext()) actual.add(ProcessCpu(rows.getString(0), rows.getLong(1)))
+                    assertEquals(user.processes.sortedBy { it.name }, actual.sortedBy { it.name })
+                }
+            }
         }
     }
 

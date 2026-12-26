@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.gernalix.sonda.BuildConfig
 import io.github.gernalix.sonda.Dashboard
 import io.github.gernalix.sonda.core.*
 import io.github.gernalix.sonda.data.BridgeState
@@ -141,7 +142,7 @@ fun Sources(s: Dashboard) {
     Panel {
         ActionLine(G.Lab, "Esplora la demo", "Dati simulati separati dal tuo archivio.", onClick = { nav.preview(true) })
         Line()
-        ActionLine(G.Shield, "Privacy e metodo", "Sonda 1.0.0 · Nessun accesso a Internet", onClick = { nav.go(Page.GUIDE) })
+        ActionLine(G.Shield, "Privacy e metodo", "Sonda ${BuildConfig.VERSION_NAME} · Nessun accesso a Internet", onClick = { nav.go(Page.GUIDE) })
     }
 }
 

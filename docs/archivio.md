@@ -29,6 +29,9 @@ La schermata delle tracce privilegia la finestra scelta. Carica fino a 50 cattur
 | `uid_stats` | Contatori cumulativi Android per `(epoch_ms, origin, uid)`, compresi mAh stimati, CPU, allarmi, rete e sensori |
 | `uid_packages`, `uid_processes` | Pacchetti e processi separati per UID e report. Il tempo CPU per processo è in ms |
 | `uid_history_named` | Vista con una riga per UID e report, anche in presenza di più pacchetti |
+| `discharge_intervals` | Vista tra letture consecutive su tutto lo storico. Calo di carica, calo in punti e sospensione, con motivo di esclusione se il tratto è inutilizzabile |
+| `uid_intervals` | Vista delle differenze per UID tra report consecutivi della stessa fonte e dello stesso ciclo, con lo stesso insieme di pacchetti |
+| `uid_process_intervals` | Vista dei tempi CPU positivi per processo negli intervalli validi per UID. Il nome deve comparire a entrambi gli estremi |
 | `traces` | Una cattura. `epoch_ms` è l’ora di acquisizione o di lettura del file. I due campi `capture_*_epoch_ms` riguardano il periodo osservato, se ricostruibile |
 | `trace_threads`, `trace_rails` | Riepilogo dei thread e contatori hardware per `trace_epoch_ms`. `energy_uws` è in microjoule |
 | `process_cpu` | Vista del tempo CPU per processo dai thread con PID noto |
@@ -42,7 +45,9 @@ La schermata delle tracce privilegia la finestra scelta. Carica fino a 50 cattur
 
 Per i report, `clock_source='DEVICE'` indica l’orologio del telefono letto durante la raccolta. `CYCLE` indica una ricostruzione da `cycle_start_epoch_ms + elapsed_ms`, che può risentire di precedenti correzioni dell’ora.
 
-Evita di sommare le righe cumulative di `uid_stats` nel tempo o dopo una join diretta con `uid_packages`. Useresti più volte lo stesso consumo. Per la classifica usa `selected_uid` oppure calcola differenze soltanto tra report compatibili.
+Evita di sommare le righe cumulative di `uid_stats` nel tempo o dopo una join diretta con `uid_packages`. Useresti più volte lo stesso consumo. Per la classifica scelta sul telefono usa `selected_uid`. Per un periodo diverso usa `uid_intervals`.
+
+Le viste con suffisso `_intervals` calcolano i risultati al momento della query senza duplicare lo storico. In `discharge_intervals` i tratti con `exclusion` valorizzata hanno misure nulle. In `uid_intervals` l’intero intervallo manca quando i report sono incompatibili. Un singolo contatore assente o diminuito produce invece `NULL` nella sola colonna interessata. Una versione non disponibile o cambiata tra un report e il successivo resta sconosciuta.
 
 ## Esempi
 
@@ -72,6 +77,17 @@ SELECT origin, uid, label, estimated_mah,
 FROM selected_uid
 WHERE cumulative = 0 AND estimated_mah IS NOT NULL
 ORDER BY origin, rank;
+```
+
+Per vedere come cambia la stima di un’app nel tempo, questa query usa l’UID delle Note nel database di esempio. Puoi sostituirlo con quello che ti interessa.
+
+```sql
+SELECT start_epoch_ms, end_epoch_ms, origin, uid, packages, version_code,
+       estimated_mah, cpu_ms, partial_wakelock_ms,
+       3600000.0 * estimated_mah / battery_ms AS mah_h
+FROM uid_intervals
+WHERE uid = 10102 AND battery_ms >= 60000
+ORDER BY start_epoch_ms, origin;
 ```
 
 Per leggere l’archivio da Python in sola lettura bastano i moduli standard.

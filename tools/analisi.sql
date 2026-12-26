@@ -31,3 +31,19 @@ ORDER BY created_epoch_ms DESC, unit;
 SELECT trace_epoch_ms, uid, pid, process_name, round(cpu_ns / 1e6, 2) AS cpu_ms, threads
 FROM process_cpu WHERE trace_epoch_ms = (SELECT max(epoch_ms) FROM traces)
 ORDER BY cpu_ns DESC LIMIT 10;
+
+-- Storico completo. Le viste sottraggono solo contatori compatibili.
+SELECT start_epoch_ms, end_epoch_ms, duration_ms, exclusion,
+       discharge_mah, level_drop_points, sleep_ms
+FROM discharge_intervals ORDER BY end_epoch_ms DESC LIMIT 10;
+
+SELECT origin, uid, packages, round(sum(estimated_mah), 3) AS mah,
+       round(sum(battery_ms) / 3600000.0, 3) AS hours_with_estimate,
+       round(3600000.0 * sum(estimated_mah) / sum(battery_ms), 3) AS mah_h
+FROM uid_intervals WHERE estimated_mah IS NOT NULL
+GROUP BY origin, uid, packages HAVING sum(battery_ms) >= 60000
+ORDER BY mah DESC LIMIT 10;
+
+SELECT origin, uid, packages, process_name, sum(cpu_ms) AS total_cpu_ms
+FROM uid_process_intervals GROUP BY origin, uid, packages, process_name
+ORDER BY total_cpu_ms DESC LIMIT 10;
